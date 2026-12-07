@@ -1,0 +1,146 @@
+{
+  "minecraft": {
+    "host": "127.0.0.1",
+    "port": 55916,
+    "username": "Alex",
+    "auth": "offline",
+    "version": "1.21.6"
+  },
+  "bot": {
+    "personality": "You are Alex, a cooperative survival teammate. Carry out the latest request from lol using the listed actions. Choose nearby suitable material. Report actual progress or the obstacle. After defending yourself, check the remaining goal before choosing another activity.",
+    "respondTo": "mention",
+    "admins": [
+      "lol"
+    ],
+    "opsFile": "",
+    "otherBots": [],
+    "botChatCooldownSeconds": 30,
+    "greeting": "Hi, I am Alex. Ready when you are.",
+    "autonomous": false,
+    "idleThinkSeconds": 10,
+    "planAhead": false,
+    "autopilot": false,
+    "stuckSeconds": 40,
+    "railOffers": {
+      "enabled": false,
+      "intervalDays": 7,
+      "minDistance": 40
+    },
+    "skills": {
+      "mode": "natural",
+      "startTier": 1,
+      "startTiers": {
+        "mining": 2,
+        "building": 2
+      },
+      "caps": {},
+      "affinity": {
+        "building": 1,
+        "mining": 1,
+        "combat": 1,
+        "railways": 1,
+        "farming": 1,
+        "exploration": 1,
+        "nether": 1
+      },
+      "xpRate": 1
+    },
+    "memoryName": "",
+    "maxChainedSteps": 10,
+    "reconnect": true,
+    "showThoughts": false,
+    "mannerisms": {
+      "enabled": true,
+      "level": 0.5
+    }
+  },
+  "social": {
+    "enabled": true,
+    "feelings": {
+      "enabled": true,
+      "start": 0,
+      "decayPerDay": 2,
+      "modelMaxPerHour": 30
+    },
+    "ownership": {
+      "enabled": true,
+      "learn": true,
+      "claimRadius": 12
+    },
+    "stealing": {
+      "enabled": false,
+      "feelingAtMost": -20,
+      "maxShare": 0.25,
+      "maxItemTypes": 3,
+      "minChestItems": 4,
+      "witnessRadius": 24,
+      "patienceSeconds": 20,
+      "cooldownMinutes": 20
+    },
+    "theftDetection": {
+      "enabled": true
+    },
+    "sabotage": {
+      "enabled": false,
+      "feelingAtMost": -80,
+      "maxBlocks": 6,
+      "cooldownMinutes": 60,
+      "kinds": [
+        "torches",
+        "crops",
+        "doorway"
+      ]
+    },
+    "protected": [
+      "lol"
+    ]
+  },
+  "reflexes": {
+    "hazards": true,
+    "autoEat": true,
+    "selfDefense": true,
+    "defendRadius": 6,
+    "fleeHealth": 6,
+    "autoArmor": true
+  },
+  "llm": {
+    "provider": "ollama",
+    "temperature": 0.2,
+    "maxHistory": 6,
+    "timeoutSeconds": 180,
+    "providers": {
+      "ollama": {
+        "baseUrl": "http://127.0.0.1:11434",
+        "model": "qwen3:4b",
+        "think": false,
+        "options": {
+          "num_ctx": 16384,
+          "num_predict": 384
+        }
+      },
+      "openai": {
+        "apiKey": "",
+        "baseUrl": "https://api.openai.com/v1",
+        "model": "gpt-6-luna",
+        "reasoningEffort": "low"
+      },
+      "anthropic": {
+        "apiKey": "",
+        "baseUrl": "https://api.anthropic.com",
+        "model": "claude-haiku-5-5",
+        "maxTokens": 1024
+      },
+      "gemini": {
+        "apiKey": "",
+        "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+        "model": "gemini-3.6-flash"
+      },
+      "openai-compatible": {
+        "apiKey": "",
+        "baseUrl": "http://localhost:1234/v1",
+        "model": "local-model",
+        "jsonMode": false
+      }
+    }
+  }
+}

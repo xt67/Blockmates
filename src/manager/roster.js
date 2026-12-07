@@ -79,6 +79,7 @@ class Roster {
         startTiers: base.bot.skills?.startTiers || {},
         social: {},
         autonomous: base.bot.autonomous !== false,
+        respondTo: base.bot.respondTo,
         idleThinkSeconds: base.bot.idleThinkSeconds ?? 10
       }))
     }
