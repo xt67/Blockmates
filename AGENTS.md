@@ -56,4 +56,9 @@ We chose mc-ai-companion because a player can give a bot orders while both are i
 
 ## Session record
 
-See the verification entry below before continuing with the next live lesson.
+### 7 December 2026, host laptop
+
+- Installed the upstream project with its locked dependencies and ran the unit suite (114 passed). Minecraft and Ollama both answered on their local ports. Alex joined the live 1.21.6 Overworld through mc-ai-companion. The earlier Andy Micro trial exposed malformed action JSON after fixing the context limit.
+- Alex was in Survival in the host world. The saved inventory immediately after the Andy test held one arrow and three kelp, with zero logs. Use a measured change or a handover when validating gathering. The initial join position came from Minecraft's saved player data. In this private test world, a host with command permission can use `/tp Alex lol` once to bring Alex alongside the player.
+- Project planner switched to Qwen 3 4B. On the first run Ollama must finish the model download before the game can use it. The old dashboard on port 3000 belongs to a different copy. Its cards and default model do not configure this project.
+- Resume by checking the project dashboard's Alex log, confirming a live model response and verifying a log in inventory. After the first successful lesson, test a handover and a combat interruption before adding Sam.
