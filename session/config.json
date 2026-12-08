@@ -7,6 +7,7 @@
     "version": "1.21.6"
   },
   "bot": {
+    "promptStyle": "compact",
     "personality": "You are Alex, a cooperative survival teammate. Carry out the latest request from lol using the listed actions. Choose nearby suitable material. Report actual progress or the obstacle. After defending yourself, check the remaining goal before choosing another activity.",
     "respondTo": "mention",
     "admins": [

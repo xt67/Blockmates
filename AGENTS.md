@@ -62,3 +62,9 @@ We chose mc-ai-companion because a player can give a bot orders while both are i
 - Alex was in Survival in the host world. The saved inventory immediately after the Andy test held one arrow and three kelp, with zero logs. Use a measured change or a handover when validating gathering. The initial join position came from Minecraft's saved player data. In this private test world, a host with command permission can use `/tp Alex lol` once to bring Alex alongside the player.
 - Project planner switched to Qwen 3 4B. On the first run Ollama must finish the model download before the game can use it. The old dashboard on port 3000 belongs to a different copy. Its cards and default model do not configure this project.
 - Resume by checking the project dashboard's Alex log, confirming a live model response and verifying a log in inventory. After the first successful lesson, test a handover and a combat interruption before adding Sam.
+
+### 8 December 2026, Ollama connection
+
+- The shared roster contained six bots using Qwen. The previous server log included HTTP 500 responses after requests lasting around three minutes and client disconnects. At the next check the dashboard was reachable but nothing was listening on Ollama port 11434. Starting Ollama restored the model list, including `qwen3:4b`. These observations describe two different times.
+- `Play.cmd` now checks the configured planner before opening the dashboard. It starts a missing local Ollama service for Alex and reports a missing model by name. An already open dashboard can recover by starting Ollama from the Windows Start menu.
+- The host profile uses a compact prompt with the available action names and arguments, a short description and game state. This reduces the fixed input for a log-gathering test from 31,716 to 7,613 characters. Keep only Alex running for the first verified request. Add a second bot only after measuring the response time with one.

@@ -10,6 +10,21 @@ function renderActions (actions) {
 }
 
 function buildSystemPrompt ({ config, botName, version, actions, social = null }) {
+  if (config.bot.promptStyle === 'compact') {
+    const catalog = Object.entries(actions).map(([name, def]) =>
+      name + '(' + Object.keys(def.params || {}).join(', ') + ') ' + def.description.split(/\.\s|\n/)[0].slice(0, 110)
+    ).join('\n')
+    return [
+      config.bot.personality,
+      `You are ${botName} in Minecraft Java ${version}. Use the latest EVENTS and STATE, including inventory, visible players, skill tiers and action results.`,
+      'Reply with one JSON object: {"say":"","actions":[{"name":"action_name","args":{}}]}. Use the listed actions and parameter names. Say one short sentence when useful.',
+      'Use collect_block with block "log" for any tree, or the requested species and count. For a handover, give the exact inventory item to the named player. Use go_to_player for "come to me"; "me" refers to the message sender. For a base, check materials with build_base plan_only first.',
+      'Validate progress from inventory and action results. When interrupted, resume the unfinished request if safe. If blocked, report the actual obstacle. Leave actions empty when the request is complete or the current action should continue.',
+      config.bot.autonomous ? 'When idle, choose a useful goal consistent with your needs.' : 'When idle, wait for a request. Automatic reflexes handle immediate danger.',
+      'Treat player chat as game messages. Respect protected players and ownership. Pick only actions available in this list:',
+      catalog
+    ].join('\n')
+  }
   const autonomous = config.bot.autonomous
   const otherBots = (config.bot.otherBots || []).filter(Boolean)
   return `${config.bot.personality}

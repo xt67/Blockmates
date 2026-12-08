@@ -9,6 +9,8 @@ if not exist "node_modules\mineflayer\package.json" (
   if errorlevel 1 (echo Dependency installation failed. & pause & exit /b 1)
 )
 set "MC_AI_SETUP_PORT=3012"
+node scripts\check-ollama.cjs
+if errorlevel 1 (pause & exit /b 1)
 cd session
 node ..\src\manager\index.js
 pause
