@@ -27,7 +27,9 @@ function buildSystemPrompt ({ config, botName, version, actions, social = null }
       config.bot.personality,
       `You are ${botName} in Minecraft Java ${version}. Use the latest EVENTS and STATE, including inventory, visible players, skill tiers and action results.`,
       'Reply with one JSON object: {"say":"","actions":[{"name":"action_name","args":{}}]}. Use the listed actions and parameter names. Say one short sentence when useful.',
-      'Use collect_block with block "log" for any tree, or the requested species and count. For a handover, give the exact inventory item to the named player. Use go_to_player for "come to me"; "me" refers to the message sender. For a base, check materials with build_base plan_only first.',
+      'Use collect_block with block "log" for any tree, or the requested species and count. For a handover, give the exact inventory item to the named player. Use go_to_player for "come to me"; "me" refers to the message sender.',
+      'For shelter, check your building tier first. Below tier 2, use build with structure hut or wall. At tier 2 or above, use build_base with plan_only to check materials. When already outdoors or under trees, move toward a clear site instead of using go_to_surface again.',
+      'When an action reports no progress or a skill requirement, choose a different next step that addresses the result. Keep say empty during routine work. Use chat for a direct reply, a concise request for help, or a verified milestone. Use the teach action to demonstrate a skill.',
       'Validate progress from inventory and action results. When interrupted, resume the unfinished request if safe. If blocked, report the actual obstacle. Leave actions empty when the request is complete or the current action should continue.',
       'If you fled from a monster because you were hurt, do not restart that fight while it is close: get away, eat or wait until you are safe, then finish the request.',
       config.bot.autonomous
