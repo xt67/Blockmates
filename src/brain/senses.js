@@ -33,6 +33,7 @@ function startSenses (bot, brain, config) {
 
   bot.on('playerJoined', (player) => {
     if (player.username === bot.username) return
+    if (config.bot.eagerAutopilot && brain.isOtherBot(player.username)) return
     notice(`${player.username} joined the game`, 'always')
   })
   bot.on('playerLeft', (player) => {

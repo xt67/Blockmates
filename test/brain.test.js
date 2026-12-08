@@ -355,6 +355,26 @@ test('autopilot takes over when the model keeps choosing to do nothing', async (
   brain.config.bot.autonomous = false
 })
 
+test('eager autopilot starts an idle activity without waiting for Ollama', async () => {
+  const bot = fakeBot()
+  const ran = []
+  const actions = {
+    go_to: { description: 'walk', params: {}, run: async (ctx, args) => { ran.push(args); return 'arrived' } }
+  }
+  const executor = new Executor(bot, actions)
+  const llm = scriptedLLM([{ say: '', actions: [] }])
+  const cfg = { ...config, bot: { ...config.bot, autonomous: true, idleThinkSeconds: 0.2, eagerAutopilot: true } }
+  const brain = new Brain({ bot, llm, executor, actions, config: cfg, memory: new Memory(null) })
+  try {
+    await until(() => ran.length > 0)
+    assert.ok(Number.isFinite(ran[0].x))
+    assert.strictEqual(llm.calls.length, 0)
+  } finally {
+    brain.stop()
+    bot.emit('end')
+  }
+})
+
 test('skills show up in the state and operators can change them with !skill', async () => {
   const { SkillBook } = require('../src/skills/skillbook')
   const { AdminControl } = require('../src/brain/admin')

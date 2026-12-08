@@ -67,7 +67,7 @@ class Brain {
     if (this.isOtherBot(username)) {
       // Another AI bot: answer at most once per cooldown so two bots can't chat forever.
       const cooldown = (this.config.bot.botChatCooldownSeconds ?? 30) * 1000
-      const wake = Date.now() - this.lastBotChatWake > cooldown
+      const wake = !this.config.bot.eagerAutopilot && Date.now() - this.lastBotChatWake > cooldown
       if (wake) this.lastBotChatWake = Date.now()
       this.notify(`(bot) ${line}`, wake, 600)
       return
@@ -148,6 +148,7 @@ class Brain {
   // included the next time it thinks anyway.
   notify (text, wake = false, delayMs = 150, kind = 'event') {
     if (this.stopped) return
+    if (this.config.bot.eagerAutopilot && text.startsWith('[learning] ')) wake = false
     this.events.push({ text, wake, kind })
     if (this.events.length > 30) this.events.splice(0, this.events.length - 30)
     if (wake) this._schedule(delayMs)
@@ -160,7 +161,7 @@ class Brain {
     // bot can move straight on instead of standing around waiting for the model.
     this.executor.on('actionStarted', ({ name, args, remaining, persistent, instant }) => {
       const cfg = this.config.bot
-      if (remaining !== 0 || persistent || instant || !cfg.autonomous || cfg.planAhead === false || this.paused) return
+      if (remaining !== 0 || persistent || instant || !cfg.autonomous || cfg.planAhead === false || this.paused || this.autopilotPlan) return
       const token = `${name}:${JSON.stringify(args)}:${Date.now()}`
       this.lookaheadFor = token
       setTimeout(() => {
@@ -176,6 +177,10 @@ class Brain {
       if (instantOnly) return this.notify(`[done] ${results.join('; ')}`, false)
       this.memory?.addJournal(`Did: ${results.join('; ')}`.slice(0, 200))
       this._ensureGoal(results)
+      if (this.config.bot.eagerAutopilot && this.config.bot.autonomous && !this.playerRequest) {
+        this.autopilotPlan = false
+        return this.notify(`[done] ${results.join('; ')}`, false)
+      }
       this._selfWake(`[done] ${results.join('; ')}`)
     })
     this.executor.on('actionFailed', ({ name, args, results, skipped, error }) => {
@@ -188,6 +193,10 @@ class Brain {
       if (tries >= 2) tail += ` You have tried ${name} ${tries} times; change approach or move on to another step of your goal.`
       if (this.playerRequest) tail += ` ${this.playerRequest.from}'s request is still your priority.`
       this.memory?.addJournal(`Failed: ${results[results.length - 1]}`.slice(0, 200))
+      if (this.config.bot.eagerAutopilot && this.config.bot.autonomous && !this.playerRequest) {
+        this.autopilotPlan = false
+        return this.notify(`[failed] ${results.join('; ')}${tail}`, false)
+      }
       this._selfWake(`[failed] ${results.join('; ')}${tail}`)
     })
     this.executor.on('actionDone', ({ name, args }) => {
@@ -241,14 +250,18 @@ class Brain {
       const llmDown = Date.now() - this.lastErrorNotice < 120000
       // An independent companion always has one goal. If the model has not set one and keeps
       // idling, pick the obvious next step from health, hunger, inventory and surroundings.
-      if (this.idleStreak >= 2) this._ensureGoal()
-      if (this.config.bot.autopilot !== false && (this.idleStreak >= 2 || llmDown)) {
-        const pick = chooseActivity(this.bot, { memory: this.memory, skills: this.skills, team: this.team })
-        if (pick) {
+      const eager = this.config.bot.eagerAutopilot
+      if (eager || this.idleStreak >= 2) this._ensureGoal()
+      this.autopilotPlan = false
+      if (!this.playerRequest && this.config.bot.autopilot !== false && (eager || this.idleStreak >= 2 || llmDown)) {
+        const pick = eager && this._pickIdleLesson() || chooseActivity(this.bot, { memory: this.memory, skills: this.skills, team: this.team })
+        const repeated = pick && this.actionFailures.has(`${pick.plan[0].name}:${JSON.stringify(pick.plan[0].args)}`)
+        if (pick && (!eager || !repeated)) {
           this.idleStreak = 0
           this.lastThinkAt = Date.now()
           log.brain(`autopilot: ${pick.why}`)
           this.notify(`[autopilot] You were idle, so you started ${pick.why}.`, false)
+          this.autopilotPlan = !!eager
           this.executor.setPlan(pick.plan)
           return
         }
@@ -258,6 +271,20 @@ class Brain {
     }, Math.max(50, Math.min(5000, this.config.bot.idleThinkSeconds * 500)))
     iv.unref?.()
     this.bot.once('end', () => clearInterval(iv))
+  }
+
+  _pickIdleLesson () {
+    const learning = this.config.bot.learning
+    if (!learning?.enabled || !this.memory || !this.team?.on() || this.bot.health < 12) return null
+    const book = require('./learning').LessonBook.forMemory(this.memory)
+    const lesson = book.pending().find(item =>
+      !book.isLearned(item.task) && (!item.lastTried || Date.now() - Date.parse(item.lastTried) >= 60000))
+    if (lesson) return { plan: [{ name: 'try_lesson', args: { task: lesson.task } }], why: `practising ${lesson.task}` }
+    this.idleTeaching ??= new Set()
+    const student = learning.students?.find(name => this.bot.players?.[name]?.entity && !this.idleTeaching.has(name))
+    if (!student) return null
+    this.idleTeaching.add(student)
+    return { plan: [{ name: 'teach', args: { task: 'gather a log', to: student } }], why: `showing ${student} how to gather a log` }
   }
 
   // The connection ended: this brain belongs to a bot that no longer exists. A new one takes
@@ -342,6 +369,7 @@ class Brain {
     let planned = reply.actions
     const refusedAny = planned.length > 0
     if (planned.length) {
+      if (!appendMode) this.autopilotPlan = false
       const refused = this._refuseUnsafeCombat(planned)
       if (refused) {
         planned = refused.actions

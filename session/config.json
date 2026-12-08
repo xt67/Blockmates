@@ -22,6 +22,7 @@
     "maxActiveGoals": 1,
     "planAhead": true,
     "autopilot": true,
+    "eagerAutopilot": true,
     "stuckSeconds": 40,
     "railOffers": {
       "enabled": false,

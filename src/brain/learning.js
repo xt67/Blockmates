@@ -81,7 +81,7 @@ class LessonBook {
   // until this bot does it itself.
   receiveDemo ({ from, task, item, steps, result = '', expect = 1 }) {
     const k = key(task)
-    if (!k) return null
+    if (!k || this.isLearned(k)) return null
     const clean = cleanSteps(steps)
     if (!clean.length) return null
     const existing = this.pendingFor(k)
