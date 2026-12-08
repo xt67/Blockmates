@@ -3,8 +3,8 @@
 // Shared helpers for the LLM providers. Uses Node's built-in fetch (Node 18+).
 
 class LLMError extends Error {
-  constructor (message, { status, retryable } = {}) {
-    super(message)
+  constructor (message, { status, retryable, cause } = {}) {
+    super(message, { cause })
     this.name = 'LLMError'
     this.status = status
     this.retryable = !!retryable
@@ -22,7 +22,7 @@ async function postJson (url, { headers = {}, body, timeoutMs = 60000 }) {
     })
   } catch (err) {
     if (err.name === 'TimeoutError') throw new LLMError(`Request timed out after ${timeoutMs / 1000}s`, { retryable: true })
-    throw new LLMError(`Could not reach ${new URL(url).host}: ${err.cause?.code || err.message}`, { retryable: true })
+    throw new LLMError(`Could not reach ${new URL(url).host}: ${err.cause?.code || err.message}`, { retryable: true, cause: err.cause })
   }
 
   const text = await res.text()

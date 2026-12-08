@@ -53,6 +53,24 @@ test('ollama', async () => {
   server.close()
 })
 
+test('local Windows Ollama retries the same chat after a refused connection', { skip: process.platform !== 'win32' }, async t => {
+  const calls = []
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push(new URL(url).pathname)
+    if (options.body) requests.push(options.body)
+    if (calls.length === 1) {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }) })
+    }
+    if (calls.length === 2) return Response.json({ models: [{ name: 'qwen3:4b' }] })
+    return Response.json({ message: { content: REPLY } })
+  })
+  const llm = createLLM(llmConfig('ollama', { baseUrl: 'http://127.0.0.1:11434', model: 'qwen3:4b', recoverLocal: true }))
+  assert.strictEqual(await llm.complete({ system: 'SYS', messages: history }), REPLY)
+  assert.deepStrictEqual(calls, ['/api/chat', '/api/tags', '/api/chat'])
+  assert.strictEqual(requests[0], requests[1])
+})
+
 test('ollama retries without "think" when the model rejects it', async () => {
   let n = 0
   const { server, seen, base } = await fakeServer(() => (++n === 1

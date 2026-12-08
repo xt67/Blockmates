@@ -8,6 +8,8 @@
 
 const { postJson, normalizeMessages, requireKey } = require('./http')
 
+const { ensureModel } = require('./local-service')
+
 function trimSlash (url) {
   return String(url || '').replace(/\/+$/, '')
 }
@@ -30,15 +32,28 @@ function ollama (cfg, common) {
         options: { temperature: common.temperature, ...(cfg.options || {}) }
       }
       if (sendThink) body.think = !!cfg.think
+      const send = async () => {
+        const url = new URL(baseUrl)
+        const post = () => postJson(`${baseUrl}/api/chat`, { body, timeoutMs: common.timeoutMs })
+        try {
+          return await post()
+        } catch (err) {
+          if (!cfg.recoverLocal || err.cause?.code !== 'ECONNREFUSED' ||
+              process.platform !== 'win32' || url.protocol !== 'http:' ||
+              !['127.0.0.1', 'localhost'].includes(url.hostname)) throw err
+          await ensureModel(cfg)
+          return post()
+        }
+      }
       let data
       try {
-        data = await postJson(`${baseUrl}/api/chat`, { body, timeoutMs: common.timeoutMs })
+        data = await send()
       } catch (err) {
         // Older Ollama versions or non-thinking models may reject the "think" flag.
         if (sendThink && /think/i.test(err.message)) {
           sendThink = false
           delete body.think
-          data = await postJson(`${baseUrl}/api/chat`, { body, timeoutMs: common.timeoutMs })
+          data = await send()
         } else if (/not found/i.test(err.message)) {
           throw new Error(`${err.message} - run "ollama pull ${cfg.model}" first.`)
         } else {

@@ -68,3 +68,15 @@ We chose mc-ai-companion because a player can give a bot orders while both are i
 - The shared roster contained six bots using Qwen. The previous server log included HTTP 500 responses after requests lasting around three minutes and client disconnects. At the next check the dashboard was reachable but nothing was listening on Ollama port 11434. Starting Ollama restored the model list, including `qwen3:4b`. These observations describe two different times.
 - `Play.cmd` now checks the configured planner before opening the dashboard. It starts a missing local Ollama service for Alex and reports a missing model by name. An already open dashboard can recover by starting Ollama from the Windows Start menu.
 - The host profile uses a compact prompt with the available action names and arguments, a short description and game state. This reduces the fixed input for a log-gathering test from 31,716 to 7,613 characters. Keep only Alex running for the first verified request. Add a second bot only after measuring the response time with one.
+
+### 8 December 2026, in-game retest and recovery
+
+- OpenCode and Codex should open the same folder, `%USERPROFILE%\OneDrive\Documents\Rayyan\Minecraft-Companions`. The local development branch is `rayyan/local-companions`. The host has a second checkout for staged fixes. To apply those fixes to the game folder, run the following in PowerShell, then restart Alex from the dashboard.
+
+  ```powershell
+  git -C "$env:USERPROFILE\OneDrive\Documents\Rayyan\Minecraft-Companions" pull --ff-only codex-stage rayyan/local-companions
+  ```
+
+- The live gathering run put one mangrove log in Alex's saved Survival inventory. At 06:30 IST his dashboard reported a refused connection to 127.0.0.1:11434 immediately after the player's handover request. The test service had exited. Open Ollama from Windows Start for normal play. The recovery patch lets the Windows bot start its configured local Ollama on a refused connection and retry the same request once. The unit suite passed 115 tests, including a regression test for the retry.
+- After Ollama returned, Alex reached player `lol` and repeated the approach. The live bot card still had a randomly generated fighter personality. We applied the cooperative personality from the project profile to Alex's dashboard card and restarted him. Check the action result and actual inventory transfer when scoring the handover.
+- At 06:34:53 IST the original handover completed after an explicit give-action prompt. The dashboard logged `gave 1 mangrove_log to lol` and Alex's saved inventory was empty afterward. The host save inspected at the time predated the toss, so recipient pickup was still unverified. The next experiment should use a fresh log and an ordinary player-chat request with the cooperative profile. Count player inventory gain and time to completion.
