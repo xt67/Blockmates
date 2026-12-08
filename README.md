@@ -22,3 +22,9 @@ Blockmates builds on [MC AI Companion](https://github.com/Advancemintz/mc-ai-com
 - [VillagerAgent](https://github.com/cnsdqd-dyb/VillagerAgent-Minecraft-multiagent-framework) for agent coordination and decomposing shared tasks.
 
 For the upstream feature and configuration reference, see [upstream documentation](UPSTREAM.md).
+
+## Survival lessons
+
+Alex can demonstrate 34 Survival jobs when the resources are available. Sam practises the demonstrations and verifies the result before recording a lesson. The curriculum covers gathering, crafting, smelting, farming, and shelter.
+
+The bucket, shears, iron equipment, copper, bamboo, and scaffolding lessons were adapted from [Voyager’s trial 1 skills](https://github.com/MineDojo/Voyager/tree/55e45a880755d0c8c66ca7fb5fe7962ac8974f89/skill_library/trial1/skill/code).

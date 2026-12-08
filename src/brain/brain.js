@@ -9,6 +9,7 @@ const { buildSystemPrompt, buildTurn } = require('./prompt')
 const perception = require('../body/perception')
 const { assessNeeds, describeNeeds } = require('./drives')
 const { chooseActivity, chooseGoal, exploreNearby, survivalGoalDone } = require('./autopilot')
+const { JOBS, canDemonstrate, prepareLesson } = require('./curriculum')
 const log = require('../util/log')
 
 class Brain {
@@ -261,7 +262,15 @@ class Brain {
       this.autopilotPlan = false
       if (!this.playerRequest && this.config.bot.autopilot !== false && (eager || this.idleStreak >= 2 || llmDown)) {
         let pick = eager && this._pickIdleLesson() || chooseActivity(this.bot, { memory: this.memory, skills: this.skills, team: this.team, continuous: eager })
-        const repeated = pick && this.actionFailures.has(`${pick.plan[0].name}:${JSON.stringify(pick.plan[0].args)}`)
+        if (eager && this.config.bot.learning?.enabled && this.memory && pick?.plan[0]?.name === 'collect_block' && pick.plan[0].args.block === 'log') {
+          const lesson = require('./learning').LessonBook.forMemory(this.memory).learnedFor('gather a log')
+          if (lesson && !this.actionFailures.has(`try_lesson:${JSON.stringify({ task: lesson.task })}`)) {
+            pick = { plan: [{ name: 'try_lesson', args: { task: lesson.task } }], why: 'using the saved lesson to gather a log' }
+          }
+        }
+        const action = pick?.plan[0]
+        const repeated = action && !['teach', 'try_lesson'].includes(action.name) &&
+          this.actionFailures.has(`${action.name}:${JSON.stringify(action.args)}`)
         if (eager && (!pick || repeated)) pick = exploreNearby(this.bot)
         if (pick) {
           this.idleStreak = 0
@@ -285,14 +294,28 @@ class Brain {
     const learning = this.config.bot.learning
     if (!learning?.enabled || !this.memory || !this.team?.on() || this.bot.health < 12) return null
     const book = require('./learning').LessonBook.forMemory(this.memory)
-    const lesson = book.pending().find(item =>
-      !book.isLearned(item.task) && (!item.lastTried || Date.now() - Date.parse(item.lastTried) >= 60000))
-    if (lesson) return { plan: [{ name: 'try_lesson', args: { task: lesson.task } }], why: `practising ${lesson.task}` }
-    this.idleTeaching ??= new Set()
-    const student = learning.students?.find(name => this.bot.players?.[name]?.entity && !this.idleTeaching.has(name))
-    if (!student) return null
-    this.idleTeaching.add(student)
-    return { plan: [{ name: 'teach', args: { task: 'gather a log', to: student } }], why: `showing ${student} how to gather a log` }
+    const now = Date.now()
+    this.idlePractice ??= new Map()
+    const lesson = book.pending().find(item => !book.isLearned(item.task) &&
+      now - Math.max(this.idlePractice.get(item.key) ?? -Infinity, Date.parse(item.lastTried) || 0) >= 60000)
+    if (lesson) {
+      const prep = prepareLesson(this.bot, lesson.task)
+      if (prep && !this.actionFailures.has(`${prep.name}:${JSON.stringify(prep.args)}`)) {
+        return { plan: [prep], why: `preparing to ${lesson.task}` }
+      }
+      this.idlePractice.set(lesson.key, now)
+      return { plan: [{ name: 'try_lesson', args: { task: lesson.task } }], why: `practising ${lesson.task}` }
+    }
+    this.idleTeaching ??= new Map()
+    for (const student of learning.students || []) {
+      if (!this.bot.players?.[student]?.entity) continue
+      const task = Object.keys(JOBS).find(task => !book.hasDemonstrated(student, task) &&
+        now - (this.idleTeaching.get(`${student}:${task}`) ?? -Infinity) >= 60000 && canDemonstrate(this.bot, task))
+      if (!task) continue
+      this.idleTeaching.set(`${student}:${task}`, now)
+      return { plan: [{ name: 'teach', args: { task, to: student } }], why: `showing ${student} how to ${task}` }
+    }
+    return null
   }
 
   // The connection ended: this brain belongs to a bot that no longer exists. A new one takes

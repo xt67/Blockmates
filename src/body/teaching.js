@@ -9,21 +9,7 @@
 
 const { LessonBook, describeSteps } = require('../brain/learning')
 
-// Jobs a companion can copy: the task name the player/teacher uses, and what proves it worked.
-const LOG_STEPS = [{ name: 'collect_block', args: { block: 'log', count: 1 } }]
-const JOBS = {
-  'gather a log': { item: 'log', expect: 1, steps: LOG_STEPS },
-  'gather one log': { item: 'log', expect: 1, steps: LOG_STEPS },
-  'collect a log': { item: 'log', expect: 1, steps: LOG_STEPS },
-  'collect one log': { item: 'log', expect: 1, steps: LOG_STEPS },
-  'get a log': { item: 'log', expect: 1, steps: LOG_STEPS },
-  'get one log': { item: 'log', expect: 1, steps: LOG_STEPS },
-  'chop a tree': { item: 'log', expect: 1, steps: LOG_STEPS },
-  'gather wood': { item: 'log', expect: 1, steps: LOG_STEPS },
-  'get wood': { item: 'log', expect: 1, steps: LOG_STEPS },
-  'gather stone': { item: 'cobblestone', expect: 1, steps: [{ name: 'collect_block', args: { block: 'stone', count: 1 } }] },
-  'gather sand': { item: 'sand', expect: 1, steps: [{ name: 'collect_block', args: { block: 'sand', count: 1 } }] }
-}
+const { JOBS } = require('../brain/curriculum')
 
 const normaliseTask = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
@@ -31,7 +17,9 @@ const normaliseTask = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g
 // the keyword so a lesson still lines up with a job the teacher can actually demonstrate.
 function jobFor (task) {
   const t = normaliseTask(task)
-  if (JOBS[t]) return JOBS[t]
+  if (Object.hasOwn(JOBS, t)) return JOBS[t]
+  const aliases = Object.values(JOBS).find(job => ['craft ', 'make '].some(verb => t === verb + job.item.replace(/_/g, ' ')))
+  if (aliases) return aliases
   if (/\b(log|logs|wood|tree|trees|trunk)\b/.test(t)) return JOBS['gather a log']
   if (/\b(stone|cobblestone|rock)\b/.test(t)) return JOBS['gather stone']
   if (/\bsand\b/.test(t)) return JOBS['gather sand']
@@ -46,6 +34,12 @@ function countFamily (bot, item) {
   if (q === 'log' || q === 'logs' || q === 'wood') return items.filter(i => /_(log|stem|wood|hyphae)$/.test(i.name)).reduce((n, i) => n + i.count, 0)
   if (q === 'planks') return items.filter(i => /_planks$/.test(i.name)).reduce((n, i) => n + i.count, 0)
   return items.filter(i => i.name === q || i.name.endsWith('_' + q)).reduce((n, i) => n + i.count, 0)
+}
+
+function lessonGain (bot, lesson, before, results) {
+  if (lesson.item !== 'home') return countFamily(bot, lesson.item) - before
+  return results.some(result => /^built a \w+ hut at /.test(result) &&
+    !/couldn't be filled|missed \d+ spots|no new blocks/.test(result)) ? 1 : 0
 }
 
 const teachingActions = {
@@ -71,7 +65,7 @@ const teachingActions = {
         const result = await def.run(ctx, step.args)
         done.push(typeof result === 'string' ? result : `${step.name} done`)
       }
-      const gained = countFamily(bot, job.item) - before
+      const gained = lessonGain(bot, job, before, done)
       if (gained < job.expect) throw new Error(`the demonstration didn't produce a ${job.item} (${done.join('; ')}), so there is nothing to teach`)
       ctx.team.sendLesson({
         kind: 'teach',
@@ -85,8 +79,9 @@ const teachingActions = {
           result: done.join('; ').slice(0, 120)
         }
       })
+      book.recordDemonstration(student, Object.keys(JOBS).find(name => JOBS[name] === job))
       book.memory?.addJournal(`Taught ${student}: ${normaliseTask(task)} (${describeSteps(job.steps)})`)
-      return `showed ${student} how to ${normaliseTask(task)}: ${done.join('; ')} (inventory ${before} -> ${before + gained} ${job.item}); the steps are on their way`
+      return `showed ${student} how to ${normaliseTask(task)}: ${done.join('; ')} (${job.item === 'home' ? 'hut completed' : `inventory ${before} -> ${before + gained} ${job.item}`}); the steps are on their way`
     }
   },
 
@@ -99,9 +94,8 @@ const teachingActions = {
       if (!who) throw new Error('I have no teacher: name one')
       if (!ctx.team?.sendLesson) throw new Error('the team channel is not available, so I cannot ask')
       const wanted = normaliseTask(task) || 'gather a log'
-      // Ask for the job the teacher can actually show; a vague wish becomes the first lesson.
-      const job = jobFor(wanted)
-      const lessonTask = job ? wanted : 'gather a log'
+      const lessonTask = wanted === 'collect block' ? 'gather a log' : wanted
+      if (!jobFor(lessonTask)) throw new Error(`No lesson for "${task}". Available: ${Object.keys(JOBS).join(', ')}`)
       ctx.team.sendLesson({
         kind: 'request',
         to: who,
@@ -147,12 +141,12 @@ const teachingActions = {
         reportFailure(err.message)
         throw new Error(`my attempt at "${lesson.task}" failed (${err.message}); I kept it to try again`)
       }
-      const gained = countFamily(bot, lesson.item) - before
+      const gained = lessonGain(bot, lesson, before, done)
       if (gained < (lesson.expect || 1)) {
         const why = done.join('; ') || 'nothing changed in my inventory'
         if (!alreadyLearned) book.attemptFailed(lesson.task, why)
         reportFailure(why)
-        throw new Error(`I went through the steps of "${lesson.task}" but my inventory did not grow (${why}); I kept it to try again`)
+        throw new Error(`I went through the steps of "${lesson.task}" but ${lesson.item === 'home' ? 'I did not finish a hut' : 'my inventory did not grow'} (${why}); I kept it to try again`)
       }
       if (!alreadyLearned) {
         book.markLearned(lesson.task, { gained })
@@ -163,9 +157,9 @@ const teachingActions = {
           data: { task: lesson.task, item: lesson.item, gained }
         })
         ctx.memory?.addJournal(`Learned "${lesson.task}" from ${lesson.from}: did it myself (+${gained} ${lesson.item})`)
-        return `learned "${lesson.task}" myself: ${done.join('; ')} (inventory ${before} -> ${before + gained} ${lesson.item})`
+        return `learned "${lesson.task}" myself: ${done.join('; ')} (${lesson.item === 'home' ? 'hut completed' : `inventory ${before} -> ${before + gained} ${lesson.item}`})`
       }
-      return `used my saved lesson "${lesson.task}" again: ${done.join('; ')} (inventory ${before} -> ${before + gained} ${lesson.item})`
+      return `used my saved lesson "${lesson.task}" again: ${done.join('; ')} (${lesson.item === 'home' ? 'hut completed' : `inventory ${before} -> ${before + gained} ${lesson.item}`})`
     }
   }
 }

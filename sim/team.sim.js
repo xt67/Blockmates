@@ -19,6 +19,40 @@ const TW = require(P + 'src/body/teamwork')
 const C = require(P + 'src/body/combat')
 const Z = require(P + 'src/body/zones')
 
+test('the teacher moves from logs to planks and sticks without player commands', async (t) => {
+  const { Brain } = require(P + 'src/brain/brain')
+  const { LessonBook } = require(P + 'src/brain/learning')
+  function start (name, students) {
+    const bot = worldBot()
+    bot.username = name
+    for (let y = 64; y < 68; y++) bot.setBlock(new Vec3(1, y, 1), 'oak_log')
+    bot.addRecipes({
+      oak_planks: { gives: 4, needs: { oak_log: 1 } },
+      stick: { gives: 4, needs: { oak_planks: 2 } }
+    })
+    const config = {
+      bot: { autonomous: true, eagerAutopilot: true, idleThinkSeconds: 1, planAhead: false, learning: { enabled: true, students } },
+      llm: {}
+    }
+    const memory = new Memory(null)
+    const team = new Team({ memory, config, botName: name })
+    const executor = new Executor(bot, actions, { memory, team, config })
+    const brain = new Brain({ bot, executor, actions, config, memory, llm: { complete: async () => '{}' } })
+    brain.team = team
+    t.after(() => { brain.stop(); executor.cancelAll(); bot.emit('end') })
+    return { bot, team, book: LessonBook.forMemory(memory) }
+  }
+  const alex = start('Alex', ['Sam'])
+  const sam = start('Sam', [])
+  alex.bot.players = { Sam: { entity: sam.bot.entity } }
+  alex.team.send = (message) => sam.team.receive(message)
+  await until(() => sam.book.isLearned('make sticks'), 10000)
+  assert.ok(sam.book.isLearned('gather a log'))
+  assert.ok(sam.book.isLearned('make planks'))
+  assert.equal(sam.book.learnedFor('make sticks').gained, 4)
+  assert.ok(alex.book.hasDemonstrated('Sam', 'make sticks'))
+})
+
 function teamFor (name, memory, social = null) {
   const team = new Team({ memory, social, config: { team: {} }, botName: name })
   team.sent = []

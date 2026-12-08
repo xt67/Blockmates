@@ -10,8 +10,8 @@
 // Only simple, repeatable jobs may be copied. Anything that moves items between players, changes
 // settings or stops the bot is left out on purpose.
 const TEACHABLE = new Set(['collect_block', 'craft', 'smelt', 'place_block', 'equip', 'eat', 'sleep', 'farm'])
-const MAX_PENDING = 4
-const MAX_LEARNED = 20
+const MAX_PENDING = 40
+const MAX_LEARNED = 64
 const MAX_STEPS = 4
 
 const key = (task) => String(task || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 40)
@@ -82,7 +82,9 @@ class LessonBook {
   receiveDemo ({ from, task, item, steps, result = '', expect = 1 }) {
     const k = key(task)
     if (!k || this.isLearned(k)) return null
-    const clean = cleanSteps(steps)
+    const hut = k === 'build a starter hut' && item === 'home'
+    const clean = hut ? require('./curriculum').JOBS[k].steps : cleanSteps(steps)
+    if (item === 'home' && !hut) return null
     if (!clean.length) return null
     const existing = this.pendingFor(k)
     if (existing) {
@@ -110,6 +112,18 @@ class LessonBook {
     if (this.store.pending.length > MAX_PENDING) this.store.pending.shift()
     this.save()
     return lesson
+  }
+
+  hasDemonstrated (student, task) {
+    return !!this.store.demonstrated?.some(entry => entry.student === student.toLowerCase() && entry.task === task)
+  }
+
+  recordDemonstration (student, task) {
+    if (!task || this.hasDemonstrated(student, task)) return
+    this.store.demonstrated ??= []
+    this.store.demonstrated.push({ student: student.toLowerCase(), task })
+    if (this.store.demonstrated.length > 256) this.store.demonstrated.shift()
+    this.save()
   }
 
   // The attempt did not show up in the inventory: keep it as feedback, do not write it down.
