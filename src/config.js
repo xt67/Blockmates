@@ -21,8 +21,12 @@ const DEFAULTS = {
     greeting: '',
     autonomous: true,
     idleThinkSeconds: 10,
+    maxActiveGoals: 1, // one goal at a time keeps an independent companion focused
     planAhead: true, // think about the next step while doing the last one
     autopilot: true, // do something sensible when the model keeps choosing to idle
+    // Teaching without training: one bot demonstrates a job, the steps travel over the team
+    // channel, and the learner writes them down only after doing it and seeing the result.
+    learning: { enabled: false, teachers: [], students: [] },
     stuckSeconds: 40, // give up on an action that makes no progress for this long
     railOffers: { enabled: true, intervalDays: 7, minDistance: 40 }, // offer players railways to their bases
     // Skills grow with practice. mode "natural" = earn XP; "fixed" = stay at startTier(s).

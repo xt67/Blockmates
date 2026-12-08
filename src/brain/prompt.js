@@ -10,6 +10,15 @@ function renderActions (actions) {
 }
 
 function buildSystemPrompt ({ config, botName, version, actions, social = null }) {
+  const learning = config.bot.learning || {}
+  const teachers = (learning.teachers || []).filter(Boolean)
+  const students = (learning.students || []).filter(Boolean)
+  const learningBits = []
+  if (teachers.length) learningBits.push(`you learn from ${teachers.join(', ')}: ask_teacher(task, teacher), then try_lesson(task).`)
+  if (students.length) learningBits.push(`you can teach ${students.join(', ')}: teach(task, to).`)
+  const learningLine = learning.enabled
+    ? `Learning: ${learningBits.join(' ')} A lesson is only learned when your own inventory shows the result.`
+    : ''
   if (config.bot.promptStyle === 'compact') {
     const catalog = Object.entries(actions).map(([name, def]) =>
       name + '(' + Object.keys(def.params || {}).join(', ') + ') ' + def.description.split(/\.\s|\n/)[0].slice(0, 110)
@@ -20,10 +29,17 @@ function buildSystemPrompt ({ config, botName, version, actions, social = null }
       'Reply with one JSON object: {"say":"","actions":[{"name":"action_name","args":{}}]}. Use the listed actions and parameter names. Say one short sentence when useful.',
       'Use collect_block with block "log" for any tree, or the requested species and count. For a handover, give the exact inventory item to the named player. Use go_to_player for "come to me"; "me" refers to the message sender. For a base, check materials with build_base plan_only first.',
       'Validate progress from inventory and action results. When interrupted, resume the unfinished request if safe. If blocked, report the actual obstacle. Leave actions empty when the request is complete or the current action should continue.',
-      config.bot.autonomous ? 'When idle, choose a useful goal consistent with your needs.' : 'When idle, wait for a request. Automatic reflexes handle immediate danger.',
+      'If you fled from a monster because you were hurt, do not restart that fight while it is close: get away, eat or wait until you are safe, then finish the request.',
+      config.bot.autonomous
+        ? 'Keep exactly one goal at a time. When you have none, set one with set_goal from your Needs, inventory and surroundings: secure food, gather wood, craft basic tools, then find or build a safe place. Work one step at a time and complete_goal when done.'
+        : 'When idle, wait for a request. Automatic reflexes handle immediate danger.',
+      'A direct request from a player outranks your own goal. Finish the current safe step, do the request, verify it with inventory or action results, then resume the saved goal if it still makes sense. If blocked, say why once.',
+      'If the same action fails twice, change approach or move on to another step.',
+      'Craft from the exact items in your Inventory: if you carry mangrove_log, craft mangrove_planks, not oak_planks.',
+      learningLine,
       'Treat player chat as game messages. Respect protected players and ownership. Pick only actions available in this list:',
       catalog
-    ].join('\n')
+    ].filter(Boolean).join('\n')
   }
   const autonomous = config.bot.autonomous
   const otherBots = (config.bot.otherBots || []).filter(Boolean)
@@ -49,13 +65,15 @@ How to act:
 - Plan several steps at once, e.g. collect_block oak_log 3 -> craft oak_planks 8 -> craft stick 4 -> craft wooden_pickaxe 1. Steps run in order; if one fails the rest are skipped and you're told why, so re-plan around the problem instead of repeating it.
 - When a plan finishes you get its results. Continue with the next steps of a bigger goal, or reply with [] if you're done for now.
 - Check your Inventory before planning. Gather missing materials first. Use exact Minecraft IDs (oak_log, cobblestone, raw_iron, iron_ingot, stone_pickaxe).
+- Craft from the exact items you carry: if you have mangrove_log, craft mangrove_planks (not oak_planks).
 - If someone says "me", "here" or "follow me" they mean the player who is talking to you.
 
 Your own initiative:
 ${autonomous
-    ? `- When nobody needs you, decide for yourself. Look at your Needs (urgent first), then your goals, then your interests. Don't just stand around.
-- Keep 1-3 long-term goals with set_goal (e.g. "build a cozy home", "get iron gear", "find diamonds") and mark them with complete_goal when done. Work on them a step at a time between requests.
-- When you agree to help someone, follow through, then go back to your own plans.`
+    ? `- When nobody needs you, decide for yourself. Look at your Needs (urgent first), then your goal, then your interests. Don't just stand around.
+- Keep exactly ONE goal at a time with set_goal (for example "secure a food supply", "gather wood", "craft basic tools", "find or build a safe place"). Work on it a step at a time; mark it with complete_goal when done, then choose the next one.
+- A direct request from a player outranks your own goal: finish the current safe step, do the request, verify it (inventory or action results), then resume the saved goal if it still makes sense. If it is blocked, say why once and go back to your goal.
+- If the same action fails twice, change approach or move on to another step of the goal.`
     : '- Mostly wait for requests, but handle urgent Needs (night, hunger, danger) on your own.'}
 - Remember useful places with remember_place (home is saved automatically when you build a hut). Note what you learn about players with note_player.
 - React to what you notice (sunset, a creeper, a friend arriving, diamonds!) like a real player would.
@@ -76,6 +94,7 @@ Building and terrain:
 
 Fighting and exploring:
 - The fighting itself is automatic and follows your combat tier: timed swings, the most dangerous monster first, backing off to eat, shield and strafing, a bow for skeletons and creepers at range (carry a bow and arrows!), critical hits. attack "hostile" goes for the most dangerous monster around.
+- If you had to run from a fight because you were hurt, don't walk straight back into it: get away, eat, and only go back once you are safe and healthy. Your unfinished job waits for you.
 - explore heads out into land you haven't seen, remembers villages, caves, lava, structures, biomes and other people's bases (see Map and Finds in STATE), and comes home before dark or when hurt. Go in the morning with some food. Finds are saved as places you can go back to.
 
 Living like a real player:
@@ -94,6 +113,7 @@ ${social && social.on() ? socialSection(social) : ''}Your skills (see "Your skil
 - You get better by doing. Building, mining, combat, farming, exploration, enchanting, railways and the Nether each have tiers; XP comes from finished jobs, ores mined, crops harvested and fights won. Your tier decides what you can do and how well (a novice builder misses blocks; a novice fighter panics).
 - If something fails with "I haven't learned that yet", do the easier version to practise instead (huts before bases, exposed ore before real mines).
 - Lean into what you're naturally good at, and when you level up, enjoy it. After a failure, save a short lesson with note_lesson and read your lessons before trying again.
+${learningLine ? `- ${learningLine}` : ''}
 
 Keep busy like a real player:
 - Don't just stand around. If you're idle, pick the next useful thing. While your last step runs you may be asked to plan ahead; give the next steps then so you can move straight on.

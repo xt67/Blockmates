@@ -71,6 +71,9 @@ class Executor extends EventEmitter {
     this.current = null // { name, args, token, startedAt, ctx }
     this.running = false
     this.reflexActive = null // name of running reflex
+    this.interrupted = null // the step a reflex paused (it went back to the front of the queue)
+    this.suspended = null // a step a reflex parked: resuming it straight away would be unsafe
+    this.paused = null // work parked for a player request, restored when the request is done
     this._planResults = []
     this._planNames = []
     this.beforeStep = null // optional async (step, ctx, def) hooks
@@ -98,6 +101,12 @@ class Executor extends EventEmitter {
     if (this.queue.length) {
       parts.push('Queued: ' + this.queue.map(a => `${a.name} ${JSON.stringify(a.args)}`).join(' -> '))
     }
+    if (this.suspended) {
+      parts.push(`Held back after a reflex: ${this.suspended.name} ${JSON.stringify(this.suspended.args)} (${this.suspended.reason}); it will not restart on its own, resume it when it is safe`)
+    }
+    if (this.paused) {
+      parts.push(`Paused for a player request: ${this.paused.steps.map(s => `${s.name} ${JSON.stringify(s.args)}`).join(' -> ')} (resumes when the request is done)`)
+    }
     return parts.join('. ')
   }
 
@@ -123,6 +132,7 @@ class Executor extends EventEmitter {
     }
 
     if (!append) this.cancelAll('replaced by a new plan')
+    if (valid.some(s => s.name === 'stop')) this.paused = null
     this.queue.push(...valid)
     if (valid.length && !append) { this._planResults = []; this._planNames = [] }
     this._kick()
@@ -132,12 +142,14 @@ class Executor extends EventEmitter {
   // The connection ended: cancel everything and refuse new work (a new executor takes over).
   shutdown () {
     this.dead = true
+    this.paused = null
     this.cancelAll('disconnected')
     this.removeAllListeners()
   }
 
   cancelAll (reason = 'cancelled') {
     this.queue = []
+    this.suspended = null // a new plan, stop or a fresh session replaces the parked job too
     if (this.current) {
       this.current.cancelReason = reason
       this.current.token.cancel(reason)
@@ -180,6 +192,66 @@ class Executor extends EventEmitter {
       this.reflexActive = null
       this._kick()
     }
+    return true
+  }
+
+  // A reflex paused a step and it went back to the front of the queue. Sometimes resuming it
+  // immediately is unsafe: fleeing a skeleton at 4 health and then attacking again is how a bot
+  // dies in a loop. Park the step instead of dropping it, so the unfinished job can be resumed on
+  // purpose later. `when(name)` limits which actions may be parked (e.g. combat only).
+  suspendResumed (reason, { when = null } = {}) {
+    const held = this.interrupted
+    const next = this.queue[0]
+    if (!held || !next || next.name !== held.name) return null
+    if (when && !when(held.name)) return null
+    this.queue.shift()
+    this.interrupted = null
+    this.suspended = { name: held.name, args: held.args, reason: String(reason || 'unsafe to resume'), at: Date.now() }
+    log.action(`${held.name} held back (${this.suspended.reason})`)
+    this.emit('stepSuspended', this.suspended)
+    return this.suspended
+  }
+
+  // Put the parked step back on the queue (the brain decided it is safe to continue).
+  resumeSuspended () {
+    if (!this.suspended) return false
+    const { name, args } = this.suspended
+    this.suspended = null
+    this.setPlan([{ name, args }])
+    return true
+  }
+
+  // A player spoke while the bot was busy with its own work. Park the unfinished steps (using each
+  // action's resumeArgs so partial jobs continue where they left off) and free the body for the
+  // request. The brain restores them when the request is done.
+  pauseForRequest (reason = 'player request') {
+    if (this.reflexActive) return null // let the reflex finish first; the request plan queues after it
+    if (!this.current && !this.queue.length) return null
+    const steps = []
+    if (this.current) steps.push({ name: this.current.name, args: this.current.ctx?.resumeArgs || this.current.args })
+    for (const s of this.queue) steps.push({ name: s.name, args: s.args })
+    if (!steps.length) return null
+    this.paused = { steps, reason: String(reason || 'player request'), at: Date.now() }
+    this.queue = []
+    this.suspended = null
+    this._planResults = []
+    this._planNames = []
+    if (this.current) {
+      this.current.cancelReason = reason
+      this.current.token.cancel(reason)
+    }
+    this._stopMotion()
+    log.action(`paused for ${this.paused.reason}: ${steps.map(s => s.name).join(' -> ')}`)
+    return this.paused
+  }
+
+  // The request is done: put the saved work back, starting where it stopped.
+  resumePausedForRequest () {
+    if (!this.paused) return false
+    const { steps } = this.paused
+    this.paused = null
+    this.setPlan(steps)
+    log.action(`resuming work paused for a request: ${steps.map(s => s.name).join(' -> ')}`)
     return true
   }
 
@@ -243,6 +315,7 @@ class Executor extends EventEmitter {
         social: this.social,
         team: this.team,
         config: this.config,
+        executor: this, // actions such as teach/try_lesson run other actions through it
         token,
         status: '',
         resumeArgs: null, // actions set this so an interrupted step can continue where it left off
@@ -285,7 +358,9 @@ class Executor extends EventEmitter {
 
       if (wasInterrupted) {
         // Put it back at the front so it resumes after the reflex.
-        this.queue.unshift({ name: step.name, args: ctx.resumeArgs || step.args })
+        const resume = { name: step.name, args: ctx.resumeArgs || step.args }
+        this.interrupted = resume
+        this.queue.unshift({ ...resume })
         log.action(`${step.name} paused for reflex`)
         return
       }

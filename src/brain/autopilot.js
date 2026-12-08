@@ -5,7 +5,7 @@
 // Returns { plan: [...actions], why } or null.
 
 const T = require('../body/terrain')
-const { foodSupply } = require('./drives')
+const { foodSupply, bestTier } = require('./drives')
 
 const FOOD_ANIMALS = new Set(['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom'])
 const BUILDING = /^(cobblestone|cobbled_deepslate|stone|dirt|.*_planks|stone_bricks|bricks)$/
@@ -122,4 +122,21 @@ function chooseActivity (bot, { memory, skills = null, team = null } = {}) {
   return null
 }
 
-module.exports = { chooseActivity }
+// The one goal an independent companion should set when it has none. Ordered by what actually
+// matters right now: health, food, the wood/tools every Survival player needs, then shelter.
+function chooseGoal (bot, { memory, skills = null } = {}) {
+  const home = memory?.getPlace?.('home')
+  const supply = foodSupply(bot)
+  const logs = countMatching(bot, /_log$/)
+  const pick = bestTier(bot, '_pickaxe')
+  const sword = bestTier(bot, '_sword')
+  if (bot.health <= 8) return { text: 'Recover and get somewhere safe', why: `health is low (${Math.round(bot.health)}/20)` }
+  if (supply < 20 || bot.food <= 12) return { text: 'Secure a food supply', why: 'food is running low' }
+  if (logs < 8) return { text: 'Gather wood for tools and building', why: `you only have ${logs} logs` }
+  if (pick === 0 || sword === 0) return { text: 'Craft basic tools', why: 'you have no proper pickaxe or weapon' }
+  if (!home) return { text: 'Find or build a safe place to live', why: 'you have no home yet' }
+  if (bot.inventory.emptySlotCount() <= 4) return { text: 'Sort out the inventory and store the loot', why: 'your inventory is nearly full' }
+  return { text: 'Improve your gear and explore the area', why: 'the basics are covered for now' }
+}
+
+module.exports = { chooseActivity, chooseGoal }

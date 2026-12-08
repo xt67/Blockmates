@@ -31,7 +31,7 @@ const newId = () => crypto.randomBytes(5).toString('hex')
 
 // Fields a bot card can set. Anything else in a request is ignored.
 const BOT_FIELDS = ['name', 'account', 'archetype', 'morals', 'personality', 'greeting', 'talents', 'startTier', 'startTiers',
-  'social', 'autonomous', 'idleThinkSeconds', 'respondTo', 'provider', 'model', 'notes', 'mannerisms']
+  'social', 'autonomous', 'idleThinkSeconds', 'maxActiveGoals', 'respondTo', 'provider', 'model', 'notes', 'mannerisms', 'learning']
 
 class Roster {
   constructor ({ root = process.cwd(), dir = 'bots', baseConfigFile = 'config.json' } = {}) {
@@ -80,7 +80,9 @@ class Roster {
         social: {},
         autonomous: base.bot.autonomous !== false,
         respondTo: base.bot.respondTo,
-        idleThinkSeconds: base.bot.idleThinkSeconds ?? 10
+        idleThinkSeconds: base.bot.idleThinkSeconds ?? 10,
+        maxActiveGoals: base.bot.maxActiveGoals,
+        learning: base.bot.learning
       }))
     }
     this.data = { version: 1, shared, bots }
@@ -113,11 +115,17 @@ class Roster {
       social: clone(b.social || {}),
       autonomous: b.autonomous !== false,
       idleThinkSeconds: Math.max(3, Math.min(600, Number(b.idleThinkSeconds) || 10)),
+      maxActiveGoals: Math.max(1, Math.min(5, Math.round(Number(b.maxActiveGoals) || 1))),
       respondTo: b.respondTo === 'mention' ? 'mention' : 'all',
       provider: b.provider || '',
       model: String(b.model || '').trim(),
       notes: String(b.notes || '').slice(0, 500),
-      mannerisms: Number.isFinite(Number(b.mannerisms)) ? Math.max(0, Math.min(1, Number(b.mannerisms))) : 0.5
+      mannerisms: Number.isFinite(Number(b.mannerisms)) ? Math.max(0, Math.min(1, Number(b.mannerisms))) : 0.5,
+      learning: {
+        enabled: !!b.learning?.enabled,
+        teachers: [...new Set((b.learning?.teachers || []).map(String).filter(Boolean))].slice(0, 8),
+        students: [...new Set((b.learning?.students || []).map(String).filter(Boolean))].slice(0, 8)
+      }
     }
     for (const id of SKILL_IDS) {
       const v = Number(b.talents?.[id])
@@ -237,8 +245,10 @@ class Roster {
       greeting: bot.greeting,
       autonomous: bot.autonomous,
       idleThinkSeconds: bot.idleThinkSeconds,
+      maxActiveGoals: bot.maxActiveGoals,
       respondTo: bot.respondTo,
       memoryName: bot.memoryName,
+      learning: bot.learning,
       mannerisms: { enabled: bot.mannerisms > 0, level: bot.mannerisms },
       otherBots: [...new Set([...(cfg.bot.otherBots || []), ...others])],
       skills: { ...(cfg.bot.skills || {}), mode: 'natural', startTier: bot.startTier, startTiers: bot.startTiers, affinity: bot.talents }

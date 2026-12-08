@@ -54,7 +54,7 @@ test('roster: seeded from config.json; each bot gets a complete config of its ow
   const pip = r.add({ name: 'Pip' }, { random: true })
   assert.strictEqual(pip.name, 'Pip')
   assert.ok(fs.existsSync(path.join(root, 'bots', 'Pip.json')))
-  r.update(pip.id, { talents: { building: 1.6, combat: 0.6 }, provider: 'anthropic', model: 'claude-haiku-5-5', social: { stealing: { feelingAtMost: -40 }, protected: ['Steve'] }, startTiers: { mining: 2 } })
+  r.update(pip.id, { talents: { building: 1.6, combat: 0.6 }, provider: 'anthropic', model: 'claude-haiku-5-5', social: { stealing: { feelingAtMost: -40 }, protected: ['Steve'] }, startTiers: { mining: 2 }, maxActiveGoals: 1, learning: { enabled: true, teachers: ['Alex'], students: ['Sam'] } })
   r.updateShared({ social: { protected: ['Alex'] } })
   const cfg = JSON.parse(fs.readFileSync(path.join(root, 'bots', 'Pip.json'), 'utf8'))
   assert.strictEqual(cfg.minecraft.username, 'Pip')
@@ -66,6 +66,10 @@ test('roster: seeded from config.json; each bot gets a complete config of its ow
   assert.strictEqual(cfg.social.stealing.feelingAtMost, -40)
   assert.strictEqual(cfg.social.stealing.maxShare, 0.25) // defaults still there
   assert.deepStrictEqual(cfg.social.protected.sort(), ['Alex', 'Steve'])
+  assert.strictEqual(cfg.bot.maxActiveGoals, 1)
+  assert.strictEqual(cfg.bot.learning.enabled, true)
+  assert.deepStrictEqual(cfg.bot.learning.teachers, ['Alex'])
+  assert.deepStrictEqual(cfg.bot.learning.students, ['Sam'])
   assert.ok(cfg.bot.personality.length > 20)
   // The other bot knows about Pip too.
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(root, 'bots', 'Companion.json'), 'utf8')).bot.otherBots, ['Pip'])

@@ -528,6 +528,10 @@ function renderBrain (panel) {
           <label class="f">Model <small>Empty uses the provider's model.</small><input type="text" id="fModel" value="${esc(d.model)}"></label>
           <label class="check"><input type="checkbox" id="fAuto" ${d.autonomous ? 'checked' : ''}> Acts on its own when nobody needs it</label>
           <label class="f">Seconds idle before it decides something itself <small>Higher is cheaper with cloud AI.</small><input type="number" id="fIdle" min="3" max="600" value="${d.idleThinkSeconds}"></label>
+          <label class="f">Goals it keeps at once <small>1 keeps an independent companion focused.</small><input type="number" id="fGoals" min="1" max="5" value="${d.maxActiveGoals ?? 1}"></label>
+          <label class="check"><input type="checkbox" id="fLearn" ${d.learning?.enabled ? 'checked' : ''}> Teaching and learning with other bots</label>
+          <label class="f">Teachers <small>Comma-separated names it may ask for a demonstration.</small><input type="text" id="fTeachers" value="${esc((d.learning?.teachers || []).join(', '))}"></label>
+          <label class="f">Students <small>Comma-separated names it may teach.</small><input type="text" id="fStudents" value="${esc((d.learning?.students || []).join(', '))}"></label>
           <label class="f"><span>Human touches: <span id="fManV">${manWords(d.mannerisms ?? 0.5)}</span></span><small>Pauses, gestures, fidgeting, stepping back to admire a build. None makes it efficient but robotic.</small>
             <input type="range" id="fMan" min="0" max="1" step="0.1" value="${d.mannerisms ?? 0.5}"></label>
           <label class="f">Answers chat <select id="fResp"><option value="all" ${d.respondTo === 'all' ? 'selected' : ''}>from everyone</option><option value="mention" ${d.respondTo === 'mention' ? 'selected' : ''}>only when its name is mentioned</option></select></label>
@@ -553,6 +557,10 @@ function renderBrain (panel) {
   $('#fModel').oninput = (e) => { d.model = e.target.value; markDirty() }
   $('#fAuto').onchange = (e) => { d.autonomous = e.target.checked; markDirty() }
   $('#fIdle').oninput = (e) => { d.idleThinkSeconds = Number(e.target.value); markDirty() }
+  $('#fGoals').oninput = (e) => { d.maxActiveGoals = Number(e.target.value); markDirty() }
+  $('#fLearn').onchange = (e) => { d.learning = { ...(d.learning || {}), enabled: e.target.checked }; markDirty() }
+  $('#fTeachers').oninput = (e) => { d.learning = { ...(d.learning || {}), teachers: e.target.value.split(',').map(s => s.trim()).filter(Boolean) }; markDirty() }
+  $('#fStudents').oninput = (e) => { d.learning = { ...(d.learning || {}), students: e.target.value.split(',').map(s => s.trim()).filter(Boolean) }; markDirty() }
   $('#fResp').onchange = (e) => { d.respondTo = e.target.value; markDirty() }
   $('#fMan').oninput = (e) => { d.mannerisms = Number(e.target.value); $('#fManV').textContent = manWords(d.mannerisms); markDirty() }
   $('#sSteal').onchange = (e) => set('stealing', 'enabled', e.target.checked)

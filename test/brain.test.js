@@ -123,6 +123,55 @@ test('invalid action names trigger a correction turn', async () => {
   assert.match(llm.calls[1].messages.at(-1).content, /Invalid plan: unknown action "teleport"/)
 })
 
+test('the same chat line is not repeated turn after turn, but a player can ask again', async () => {
+  const stale = "I'm back on the surface with full health."
+  const { bot, brain, llm } = setup([
+    { say: stale, actions: [{ name: 'craft', args: { item: 'stick' } }] },
+    { say: stale, actions: [{ name: 'craft', args: { item: 'stick' } }] },
+    { say: 'Got 8 sticks ready.', actions: [] },
+    { say: stale, actions: [] }
+  ])
+  brain.onPlayerChat('Steve', 'Alex, make me some sticks')
+  await until(() => llm.calls.length === 3)
+  await wait(50)
+  assert.deepStrictEqual(bot.said, [stale, 'Got 8 sticks ready.'], 'the stale line is said once')
+  // A player speaking again gets an answer even when the model repeats its words.
+  brain.onPlayerChat('Steve', 'Alex, are you back?')
+  await until(() => llm.calls.length === 4)
+  await wait(50)
+  assert.deepStrictEqual(bot.said, [stale, 'Got 8 sticks ready.', stale])
+})
+
+test('a hurt bot may not restart a fight while the monster is close', async () => {
+  const { Vec3 } = require('vec3')
+  const bot = fakeBot()
+  bot.health = 4
+  const skeleton = { id: 5, name: 'skeleton', type: 'hostile', position: new Vec3(3, 64, 0), isValid: true }
+  bot.nearestEntity = (fn) => (fn(skeleton) ? skeleton : null)
+  const ran = []
+  const actions = {
+    stop: { description: 's', params: {}, run: async () => 'stopped' },
+    attack: { description: 'fight', params: { target: 't' }, run: async (ctx, a) => { ran.push(a); return `killed ${a.target}` } }
+  }
+  const cfg = { ...config, bot: { ...config.bot, autonomous: false }, reflexes: { fleeHealth: 6, selfDefense: true, defendRadius: 6 } }
+  const executor = new Executor(bot, actions)
+  const llm = scriptedLLM([
+    { say: '', actions: [{ name: 'attack', args: { target: 'skeleton' } }] },
+    { say: 'Backing off.', actions: [] },
+    { say: '', actions: [{ name: 'attack', args: { target: 'skeleton' } }] }
+  ])
+  const brain = new Brain({ bot, llm, executor, actions, config: cfg })
+  brain.onPlayerChat('Steve', 'Alex, kill that skeleton')
+  await until(() => llm.calls.length === 2)
+  assert.deepStrictEqual(ran, [], 'the fight must not restart at 4 health')
+  assert.match(llm.calls[1].messages.at(-1).content, /did not restart the fight/)
+  // Once healthy, the same order is carried out.
+  bot.health = 20
+  brain.onPlayerChat('Steve', 'Alex, now kill it')
+  await until(() => ran.length === 1)
+  assert.deepStrictEqual(ran[0], { target: 'skeleton' })
+})
+
 // ---------------------------------------------------------------- initiative
 const { Memory } = require('../src/brain/memory')
 const { startSenses } = require('../src/brain/senses')
@@ -379,4 +428,77 @@ test('social: feelings and rules reach the model, operators control it all with 
   const state = llm.calls[0].messages.at(-1).content
   assert.match(state, /How you feel about people: boot -30 \(dislike\) \[stole my wheat\]/)
   assert.match(state, /Social rules: stealing allowed from people at -20 or worse/)
+})
+
+// ---------------------------------------------------------------- player priority
+
+test('a player request parks the bot\'s own work, finishes the request, then resumes the saved goal', async () => {
+  const bot = fakeBot()
+  const memory = new Memory(null)
+  memory.addGoal('gather wood for a shelter')
+  const started = []
+  const gave = []
+  const actions = {
+    collect_block: {
+      description: 'gather',
+      params: { block: 'b', count: 'n' },
+      run: async (ctx, a) => {
+        started.push({ ...a })
+        ctx.resumeArgs = { block: a.block, count: Math.max(1, (a.count || 1) - 1) }
+        if ((a.count || 1) > 1) await ctx.sleep(5000)
+        return `collected ${a.count} ${a.block}`
+      }
+    },
+    give: {
+      description: 'hand over',
+      params: { player: 'p', item: 'i', count: 'n' },
+      run: async (ctx, a) => { gave.push(a); return `gave ${a.count} ${a.item} to ${a.player}` }
+    }
+  }
+  const cfg = { ...config, bot: { ...config.bot, autonomous: false, maxChainedSteps: 10 } }
+  const executor = new Executor(bot, actions, { memory })
+  const llm = scriptedLLM([
+    { say: 'On it.', actions: [{ name: 'give', args: { player: 'lol', item: 'log', count: 2 } }] },
+    { say: 'Done.', actions: [] }
+  ])
+  const brain = new Brain({ bot, llm, executor, actions, config: cfg, memory })
+
+  executor.setPlan([{ name: 'collect_block', args: { block: 'log', count: 2 } }])
+  await until(() => executor.isBusyWith('collect_block'))
+
+  brain.onPlayerChat('lol', 'Alex, bring me two logs.')
+  await until(() => gave.length === 1)
+  await until(() => started.length >= 2)
+  await until(() => executor.isIdle())
+
+  const prompt = llm.calls[0].messages.at(-1).content
+  assert.match(prompt, /\[priority\] lol is asking you directly/)
+  assert.match(prompt, /\[paused\] Your own work \(collect_block/)
+  assert.deepStrictEqual(gave[0], { player: 'lol', item: 'log', count: 2 })
+  assert.strictEqual(started[1].count, 1, 'the unfinished gathering resumes with the remaining count')
+  assert.strictEqual(executor.paused, null)
+  assert.strictEqual(memory.activeGoals()[0].text, 'gather wood for a shelter', 'the goal is kept, not replaced')
+})
+
+test('chooseGoal picks food, wood, tools, then shelter from the bot\'s state', () => {
+  const { chooseGoal } = require('../src/brain/autopilot')
+  const bot = fakeBot()
+  const memory = new Memory(null)
+  bot.registry.foodsByName = { cooked_beef: { foodPoints: 8 } }
+  bot.food = 6
+  assert.match(chooseGoal(bot, { memory }).text, /food/i)
+
+  bot.food = 20
+  bot._items.push({ name: 'cooked_beef', count: 3 })
+  bot._items.push({ name: 'oak_log', count: 2 })
+  assert.match(chooseGoal(bot, { memory }).text, /wood/i)
+
+  bot._items.push({ name: 'oak_log', count: 8 })
+  assert.match(chooseGoal(bot, { memory }).text, /tools/i)
+
+  bot._items.push({ name: 'stone_pickaxe', count: 1 }, { name: 'stone_sword', count: 1 })
+  assert.match(chooseGoal(bot, { memory }).text, /safe place/i)
+
+  memory.setPlace('home', { x: 0, y: 64, z: 0 })
+  assert.match(chooseGoal(bot, { memory }).text, /gear/i)
 })

@@ -13,8 +13,13 @@ const { goals } = require('mineflayer-pathfinder')
 const W = require('./world')
 const C = require('./combat')
 const SV = require('./survival')
+const { ACTION_SKILLS } = require('../skills/registry')
 const log = require('../util/log')
 const { sleep } = require('./executor')
+
+// Fighting is the only thing a flee should never hand straight back: the action would restart the
+// same fight at the same health, the reflex would flee again, and the bot would bleed out.
+const isCombatAction = (name) => ACTION_SKILLS[name]?.skill === 'combat'
 
 function startReflexes (bot, executor, config, notify) {
   const cfg = config.reflexes
@@ -107,9 +112,15 @@ function startReflexes (bot, executor, config, notify) {
         await executor.interrupt('flee', async () => {
           log.reflex(`low health (${Math.round(bot.health)}), fleeing from ${W.entityLabel(danger)}`)
           const label = await flee(danger)
-          const wake = Date.now() - lastFleeNotice > 30000
+          const held = executor.suspendResumed(
+            `you fled from a ${label} at ${Math.round(bot.health)}/20 health and it is still close`,
+            { when: isCombatAction }
+          )
+          const wake = held ? true : Date.now() - lastFleeNotice > 30000
           lastFleeNotice = Date.now()
-          notify(`[reflex] Health got low (${Math.round(bot.health)}/20) so you ran away from a ${label}.`, wake)
+          notify(held
+            ? `[reflex] Health got low (${Math.round(bot.health)}/20) so you ran away from a ${label}. Do not restart that fight while it is close: get away, eat or wait until you are safe. Your unfinished request is still open.`
+            : `[reflex] Health got low (${Math.round(bot.health)}/20) so you ran away from a ${label}.`, wake)
         })
         return
       }
@@ -132,6 +143,7 @@ function startReflexes (bot, executor, config, notify) {
               log.reflex(`panicked at the sight of a ${W.entityLabel(target)}`)
               const label = await flee(target)
               ignoreUntil.set(target.id, Date.now() + 20000)
+              executor.suspendResumed(`you panicked and ran from a ${label}`, { when: isCombatAction })
               executor.skills?.award('combat', 1)
               notify(`[reflex] A ${label} came close and you panicked and ran (you're still new to fighting).`, false)
             })

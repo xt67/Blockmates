@@ -36,6 +36,13 @@ class Brain {
     this.lastThinkAt = Date.now()
     this.lastErrorNotice = 0
     this.lastChatAt = Date.now()
+    this.lastSaid = null // { text, at }: drops the same stale line repeated turn after turn
+    this.sayRepeatWindowMs = 180000
+    this.playerRequest = null // { from, text, at, goal }: a direct request that outranks the bot's own goal
+    this.savedGoal = null // the goal that was running when the request arrived
+    this._requestPaused = false // whether the executor's own work has been parked for the request
+    this._requestPlanActive = false // whether the running plan is the request's own work
+    this.actionFailures = new Map() // "name:args" -> how many times in a row it failed
     this.refreshSystemPrompt()
     this._wireExecutor()
     this._startIdleLoop()
@@ -68,6 +75,9 @@ class Brain {
     this.chained = 0
     this.idleStreak = 0
     this.lastChatAt = Date.now()
+    this._beginPlayerRequest(username, text)
+    const g = this.playerRequest?.goal
+    this.notify(`[priority] ${username} is asking you directly. Do this before your own goal${g ? ` #${g.id} "${g.text}" (saved)` : ''}. Verify the result, then resume the goal if it still makes sense.`, false)
     this.notify(line, true, 350, 'chat')
     // Turn to face whoever is talking, if we're not busy.
     const speaker = this.bot.players?.[username]?.entity
@@ -75,6 +85,50 @@ class Brain {
       Promise.resolve().then(() => this.bot.lookAt(speaker.position.offset(0, 1.6, 0))).catch(() => {})
     }
   }
+
+  // A direct message from a player is a request that outranks whatever the bot was doing for
+  // itself. Remember the goal that was running so it can be resumed once the request is settled.
+  _beginPlayerRequest (username, text) {
+    const goal = this.memory?.activeGoals?.()[0] || null
+    if (!this.playerRequest) {
+      this.savedGoal = goal ? { id: goal.id, text: goal.text } : null
+      if (goal) this.memory?.addJournal(`Paused goal #${goal.id} "${goal.text}" for ${username}'s request`)
+    } else if (!this.savedGoal && goal) {
+      this.savedGoal = { id: goal.id, text: goal.text }
+    }
+    this.playerRequest = { from: username, text: String(text).slice(0, 200), at: Date.now(), goal: this.savedGoal }
+  }
+
+  // The request is done (or blocked and reported): go back to the work it interrupted.
+  _settlePlayerRequest ({ planned, appendMode, parseError = false, refusedAny = false }) {
+    if (!this.playerRequest) return
+    if (planned.length || appendMode || parseError || refusedAny) return
+    if (!this.executor.isIdle()) return // a persistent action is still running; ask again later
+    const req = this.playerRequest
+    const goal = this.savedGoal
+    this.playerRequest = null
+    this.savedGoal = null
+    this._requestPaused = false
+    this._requestPlanActive = false
+    this.memory?.addJournal(`Finished ${req.from}'s request: ${req.text}`.slice(0, 200))
+    if (!this.memory?.activeGoals?.().length) this._ensureGoal()
+    if (this.executor.resumePausedForRequest()) {
+      this.notify(`[resume] ${req.from}'s request is done. Your saved work${goal ? ` on goal #${goal.id} "${goal.text}"` : ''} is running again.`, false)
+    } else if (goal) {
+      this._selfWake(`[resume] ${req.from}'s request is done. Resume your saved goal #${goal.id} "${goal.text}" if it still makes sense; otherwise set a new one.`)
+    } else {
+      this.notify(`[resume] ${req.from}'s request is done. You are free to continue your own plans.`, true)
+    }
+  }
+
+  lessonSummary () {
+    try {
+      const { LessonBook } = require('./learning')
+      const lines = LessonBook.forMemory(this.memory).summaryLines()
+      return lines.length ? lines.join('; ') : 'No lessons yet.'
+    } catch { return 'No lessons yet.' }
+  }
+
 
   // Actions the model is told about: social actions the operators switched off are left out.
   visibleActions () {
@@ -121,15 +175,49 @@ class Brain {
       // Plans that only touched memory (set_goal, remember_place...) don't need a follow-up thought.
       if (instantOnly) return this.notify(`[done] ${results.join('; ')}`, false)
       this.memory?.addJournal(`Did: ${results.join('; ')}`.slice(0, 200))
+      this._ensureGoal(results)
       this._selfWake(`[done] ${results.join('; ')}`)
     })
-    this.executor.on('actionFailed', ({ name, results, skipped, error }) => {
+    this.executor.on('actionFailed', ({ name, args, results, skipped, error }) => {
       let tail = skipped.length ? ` (skipped: ${skipped.join(', ')})` : ''
       const skill = require('../skills/registry').ACTION_SKILLS[name]?.skill
       if (skill && this.skills && !/haven't learned/.test(error || '')) tail += ` (if there's a lesson in this, save it with note_lesson for ${skill})`
+      const key = `${name}:${JSON.stringify(args)}`
+      const tries = (this.actionFailures.get(key) || 0) + 1
+      this.actionFailures.set(key, tries)
+      if (tries >= 2) tail += ` You have tried ${name} ${tries} times; change approach or move on to another step of your goal.`
+      if (this.playerRequest) tail += ` ${this.playerRequest.from}'s request is still your priority.`
       this.memory?.addJournal(`Failed: ${results[results.length - 1]}`.slice(0, 200))
       this._selfWake(`[failed] ${results.join('; ')}${tail}`)
     })
+    this.executor.on('actionDone', ({ name, args }) => {
+      this.actionFailures.delete(`${name}:${JSON.stringify(args)}`)
+    })
+    // A reflex fled a fight and parked the step: the bot must decide what to do, not resume it.
+    this.executor.on('stepSuspended', ({ name, args, reason }) => {
+      this.memory?.addJournal(`Held back ${name} after a reflex: ${reason}`.slice(0, 200))
+      this._selfWake(`[held back] You did not restart ${name} ${JSON.stringify(args)} because ${reason}. Decide now: retreat, eat or wait until it is safe, then resume your unfinished request.`)
+    })
+  }
+
+  // An independent companion should always have one goal. If the model finished a plan without
+  // setting one, choose the obvious next step from health, hunger, inventory and surroundings.
+  _ensureGoal (results = null) {
+    if (!this.config.bot.autonomous || !this.memory || this.playerRequest) return null
+    if (this.memory.activeGoals().length) return null
+    try {
+      const { chooseGoal } = require('./autopilot')
+      const g = chooseGoal(this.bot, { memory: this.memory, skills: this.skills })
+      if (!g) return null
+      const goal = this.memory.addGoal(g.text, g.why)
+      const line = `goal #${goal.id} set: ${goal.text} (${g.why})`
+      if (results) results.push(line)
+      this.notify(`[goal] You had no goal, so you set one: "${goal.text}" (${g.why}). Work on it now.`, false)
+      return goal
+    } catch (err) {
+      log.debug('goal choice failed: ' + err.message)
+      return null
+    }
   }
 
   // Wakes caused by the bot's own progress are capped so it can't loop forever
@@ -151,6 +239,9 @@ class Brain {
       if (Date.now() - this.lastThinkAt < idleThinkSeconds * 1000) return
       // The model keeps choosing to do nothing (or can't be reached): let the body do something normal.
       const llmDown = Date.now() - this.lastErrorNotice < 120000
+      // An independent companion always has one goal. If the model has not set one and keeps
+      // idling, pick the obvious next step from health, hunger, inventory and surroundings.
+      if (this.idleStreak >= 2) this._ensureGoal()
       if (this.config.bot.autopilot !== false && (this.idleStreak >= 2 || llmDown)) {
         const pick = chooseActivity(this.bot, { memory: this.memory, skills: this.skills, team: this.team })
         if (pick) {
@@ -203,6 +294,19 @@ class Brain {
       if (!batch.some(e => e.wake)) { this.events.unshift(...batch); this.thinking = false; return }
     }
     const appendMode = batch.some(e => e.kind === 'lookahead') && !batch.some(e => e.kind === 'chat' || /^\[failed\]/.test(e.text))
+    // A direct player request outranks the bot's own work: park the unfinished steps (with their
+    // remaining counts) so the request can be handled now and the work resumed afterwards.
+    if (this.playerRequest && !this._requestPaused && !this._requestPlanActive && !this.executor.isIdle()) {
+      const parked = this.executor.pauseForRequest(`request from ${this.playerRequest.from}`)
+      if (parked) {
+        this._requestPaused = true
+        batch.push({
+          text: `[paused] Your own work (${parked.steps.map(s => s.name).join(' -> ')}) is saved for later. ${this.playerRequest.from} asked: "${this.playerRequest.text}". Do that first.`,
+          wake: false,
+          kind: 'event'
+        })
+      }
+    }
     const turn = buildTurn(batch.map(e => e.text), this.describeState())
     const messages = [...this.history, { role: 'user', content: turn.full }]
 
@@ -220,6 +324,9 @@ class Brain {
       // Keep chat events so they're answered when the model is back; drop the rest.
       const chats = batch.filter(e => / (says|whispers to you): /.test(e.text)).map(e => ({ ...e, wake: false }))
       this.events.unshift(...chats)
+      // Don't leave the body frozen while the brain is unreachable: put the saved work back.
+      if (this._requestPaused && this.executor.resumePausedForRequest()) this._requestPaused = false
+      this._requestPlanActive = false
       this.thinking = false
       return
     }
@@ -230,20 +337,33 @@ class Brain {
     if (this.config.bot.showThoughts && reply.thought) log.brain(`(${secs}s) ${reply.thought}`)
     else log.brain(`(${secs}s) replied`)
 
-    if (reply.say) this.say(reply.say)
+    if (reply.say) this._sayFromModel(reply.say, batch)
 
-    if (reply.actions.length) {
-      log.brain((appendMode ? 'next: ' : 'plan: ') + reply.actions.map(a => `${a.name} ${JSON.stringify(a.args)}`).join(' -> '))
-      const problems = this.executor.setPlan(reply.actions, { append: appendMode })
+    let planned = reply.actions
+    const refusedAny = planned.length > 0
+    if (planned.length) {
+      const refused = this._refuseUnsafeCombat(planned)
+      if (refused) {
+        planned = refused.actions
+        this._selfWake(refused.note)
+      }
+    }
+
+    if (planned.length) {
+      if (this.playerRequest) this._requestPlanActive = true
+      log.brain((appendMode ? 'next: ' : 'plan: ') + planned.map(a => `${a.name} ${JSON.stringify(a.args)}`).join(' -> '))
+      const problems = this.executor.setPlan(planned, { append: appendMode })
       if (problems.length) {
         this._selfWake(`[system] Invalid plan: ${problems.join('; ')}. Use only the listed ACTIONS.`)
       }
       this.idleStreak = 0
     } else if (reply.parseError && !reply.say) {
       this._selfWake('[system] Your last reply was not valid JSON. Answer with exactly one JSON object: {"thought": "...", "say": "...", "actions": [...]}')
-    } else if (this.executor.isIdle() && !appendMode) {
+    } else if (!refusedAny && this.executor.isIdle() && !appendMode) {
       this.idleStreak++
     }
+
+    this._settlePlayerRequest({ planned, appendMode, parseError: !!reply.parseError, refusedAny })
 
     this.history.push(
       { role: 'user', content: turn.short },
@@ -267,11 +387,22 @@ class Brain {
       log.debug('needs failed: ' + err.message)
     }
     if (this.skills) parts.push(this.skills.describe())
+    if (this.playerRequest) {
+      const g = this.playerRequest.goal
+      parts.push(`Player request (priority): ${this.playerRequest.from} asked "${this.playerRequest.text}". Do this before your own goal${g ? ` #${g.id} "${g.text}" (saved)` : ''}; verify the result, then resume the goal if it still makes sense.`)
+    }
     if (this.memory) {
       const nearby = Object.values(bot.players)
         .filter(p => p.entity && p.username !== bot.username && p.entity.position.distanceTo(bot.entity.position) < 32)
         .map(p => p.username)
       parts.push(this.memory.summary({ pos: bot.entity.position, dimension: bot.game?.dimension || 'overworld', playersNearby: nearby }))
+      try {
+        const { LessonBook } = require('./learning')
+        const lines = LessonBook.forMemory(this.memory).summaryLines()
+        if (lines.length) parts.push('Learning:\n' + lines.join('\n'))
+      } catch (err) {
+        log.debug('lesson summary failed: ' + err.message)
+      }
       if (this.social) {
         try {
           const Z = require('../body/zones')
@@ -310,14 +441,52 @@ class Brain {
     try { this.onSaid?.(chunks.join(' ')) } catch {}
   }
 
+  // The model sometimes repeats the same sentence turn after turn (a stale line left over from an
+  // earlier attempt, like "I'm back on the surface" while it is already mining). Say it once, then
+  // only again when the words change or a player just spoke and expects an answer.
+  _sayFromModel (text, batch) {
+    const clean = String(text).replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
+    if (!clean) return
+    const playerSpoke = batch.some(e => e.kind === 'chat')
+    const last = this.lastSaid
+    if (!playerSpoke && last && last.text === clean && Date.now() - last.at < this.sayRepeatWindowMs) {
+      log.debug(`repeated chat suppressed: ${clean.slice(0, 80)}`)
+      return
+    }
+    this.lastSaid = { text: clean, at: Date.now() }
+    this.say(clean)
+  }
+
+  // Restarting a fight while badly hurt next to the same monster is how the bot died in a loop:
+  // the reflex fled, the model re-attacked, the reflex fled again until health ran out. Refuse
+  // those steps and tell the model what to do instead; the rest of the plan still runs.
+  _refuseUnsafeCombat (actions) {
+    const cfg = this.config.reflexes || {}
+    if (cfg.selfDefense === false) return null
+    const threshold = (cfg.fleeHealth ?? 6) + (this.skills?.params?.('combat')?.fleeBonus || 0)
+    if (!(this.bot.health <= threshold)) return null
+    let danger = null
+    try {
+      danger = require('../body/world').nearestHostile(this.bot, (cfg.defendRadius || 6) + 4)
+    } catch { return null }
+    if (!danger) return null
+    const kept = actions.filter(a => !/^(attack|guard)$/.test(a.name))
+    if (kept.length === actions.length) return null
+    const label = danger.name || 'monster'
+    return {
+      actions: kept,
+      note: `[system] You are on ${Math.round(this.bot.health)}/20 health with a ${label} close by, so you did not restart the fight: it would just get you killed again. Move away from it, eat something or wait until it is safe, then continue your unfinished request.`
+    }
+  }
+
   // "!" commands skip the LLM entirely. Control commands are for server operators only.
   _command (username, text, { fromConsole = false, viaSay = false } = {}) {
     const [rawCmd, ...rest] = text.slice(1).trim().split(/\s+/)
     const cmd = (rawCmd || '').toLowerCase()
     const arg = rest.join(' ')
-    const PUBLIC = ['help', 'status', 'goals', 'skills']
+    const PUBLIC = ['help', 'status', 'inventory', 'goals', 'skills', 'lessons']
     const ADMIN = ['stop', 'come', 'follow', 'think', 'reset', 'pause', 'resume', 'autonomy', 'forget', 'wipe', 'op', 'deop', 'quit', 'skill', 'resetskills',
-      'feelings', 'feel', 'protect', 'unprotect', 'social', 'suspects', 'confess']
+      'feelings', 'feel', 'protect', 'unprotect', 'social', 'suspects', 'confess', 'teach', 'learn', 'practice']
     if (!PUBLIC.includes(cmd) && !ADMIN.includes(cmd)) return false // not a command: normal chat
 
     const who = fromConsole ? 'Console' : username
@@ -332,7 +501,7 @@ class Brain {
 
     switch (cmd) {
       case 'help':
-        this.say('Talk to me normally. Anyone: !status, !goals, !skills. Operators: !stop, !come, !follow, !think, !pause, !resume, !autonomy on|off, !reset, !forget <player>, !wipe confirm, !op/!deop <name>, !quit, !skill <name|all> tier|cap|xp <n> / natural / nocap / lock / unlock / reset, !resetskills confirm. Social: !social [feature on|off], !feelings [player], !feel <player> <-100..100|reset>, !protect/!unprotect <player>, !suspects, !confess')
+        this.say('Talk to me normally. Anyone: !status, !inventory, !goals, !skills, !lessons. Operators: !stop, !come, !follow, !think, !pause, !resume, !autonomy on|off, !reset, !forget <player>, !wipe confirm, !op/!deop <name>, !quit, !skill <name|all> tier|cap|xp <n> / natural / nocap / lock / unlock / reset, !resetskills confirm, !teach <student> [task], !learn <teacher> [task], !practice [task]. Social: !social [feature on|off], !feelings [player], !feel <player> <-100..100|reset>, !protect/!unprotect <player>, !suspects, !confess')
         return true
       case 'social': {
         if (!this.social) { this.say('I have no social system.'); return true }
@@ -401,6 +570,34 @@ class Brain {
       case 'skills':
         this.say(this.skills ? 'Skills: ' + this.skills.summaryShort() : 'I have no skill system.')
         return true
+      case 'lessons':
+        this.say(this.lessonSummary())
+        return true
+      case 'teach': {
+        if (!this.config.bot.learning?.enabled) { this.say('Teaching is switched off for me.'); return true }
+        const [student, ...taskWords] = rest
+        if (!student) { this.say('Usage: !teach <student> [task], for example !teach Sam gather a log'); return true }
+        const task = taskWords.join(' ') || 'gather a log'
+        this.executor.setPlan([{ name: 'teach', args: { task, to: student } }])
+        this.say(`Showing ${student} how to ${task}.`)
+        return true
+      }
+      case 'learn': {
+        if (!this.config.bot.learning?.enabled) { this.say('Learning is switched off for me.'); return true }
+        const [teacher, ...taskWords] = rest
+        if (!teacher) { this.say('Usage: !learn <teacher> [task], for example !learn Alex gather a log'); return true }
+        const task = taskWords.join(' ') || 'gather a log'
+        this.executor.setPlan([{ name: 'ask_teacher', args: { task, teacher } }])
+        this.say(`Asking ${teacher} to show me how to ${task}.`)
+        return true
+      }
+      case 'practice': {
+        if (!this.config.bot.learning?.enabled) { this.say('Learning is switched off for me.'); return true }
+        const task = rest.join(' ')
+        this.executor.setPlan([{ name: 'try_lesson', args: task ? { task } : {} }])
+        this.say(task ? `Practising "${task}" myself.` : 'Practising my lesson myself.')
+        return true
+      }
       case 'skill': {
         if (!this.skills) { this.say('I have no skill system.'); return true }
         const [which, op, value] = rest.map(x => x.toLowerCase())
@@ -434,6 +631,17 @@ class Brain {
       case 'status':
         this.say(`Health ${Math.round(this.bot.health)}/20, food ${this.bot.food}/20.${this.paused ? ' (paused)' : ''} ${this.executor.describe()}`)
         return true
+      case 'inventory': {
+        const items = this.bot.inventory.items()
+        if (!items.length) { this.say('I am carrying nothing.'); return true }
+        const counts = new Map()
+        for (const i of items) counts.set(i.name, (counts.get(i.name) || 0) + i.count)
+        const list = [...counts.entries()].sort((a, b) => b[1] - a[1])
+        this.say(`Carrying ${items.length} stack${items.length === 1 ? '' : 's'}: ` +
+          list.slice(0, 12).map(([n, c]) => `${n} x${c}`).join(', ') +
+          (list.length > 12 ? `, +${list.length - 12} more` : ''))
+        return true
+      }
       case 'goals': {
         const goals = this.memory?.activeGoals() || []
         this.say(goals.length ? 'My goals: ' + goals.map(g => `#${g.id} ${g.text}`).join('; ') : "I don't have any goals right now.")
@@ -480,6 +688,7 @@ class Brain {
       case 'reset':
         this.history = []
         this.events = []
+        this.lastSaid = null
         this.executor.cancelAll('reset')
         this.say('Conversation cleared (long-term memory kept).')
         return true

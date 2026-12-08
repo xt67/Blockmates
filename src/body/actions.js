@@ -1409,6 +1409,7 @@ actions.note_lesson = {
 // ---- railways
 
 const R = require('./railway')
+const { teachingActions } = require('./teaching')
 
 // Resolve "home", a saved place, a player's name (their base) or "x z" into a position + label.
 function resolveDestination (ctx, ref) {
@@ -1544,5 +1545,8 @@ actions.ride_railway = {
     return bot.entity.position.distanceTo(endPos) <= 3 ? `rode the railway to ${dest.label}` : 'the cart stopped before the end of the line'
   }
 }
+
+// Teaching and learning (src/body/teaching.js): demonstrate a job, and learn it once it works.
+Object.assign(actions, teachingActions)
 
 module.exports = { actions, helpers: { goto, placeAt, placeNextToBot, pickupNearbyItems, structureOffsets, facingVectors, pickBuildMaterials } }

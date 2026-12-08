@@ -531,6 +531,30 @@ class Team {
         this.notify(`[team] ${from} took ${what} from your shared chest${d.pos ? ` at ${d.pos.join(' ')}` : ''} (that's fine, you share it).`, false)
         return 'took'
       }
+      // ---------------------------------------------------------- learning
+      case 'request': {
+        const task = String(d.task || 'gather a log').slice(0, 60)
+        this.notify(`[learning] ${from} wants to learn "${task}". Show them by doing it yourself with teach (to ${from}, task "${task}"), then they copy you.`, true)
+        return 'request'
+      }
+      case 'teach': {
+        const { LessonBook, describeSteps } = require('./learning')
+        const lesson = LessonBook.forMemory(this.memory).receiveDemo({ from, ...d })
+        if (!lesson) return null
+        this.notify(`[learning] ${from} showed you how to ${lesson.task}: ${describeSteps(lesson.steps)}. Do it yourself with try_lesson; it is only written down once your inventory shows it worked.`, true)
+        return 'teach'
+      }
+      case 'learned': {
+        const task = String(d.task || '').slice(0, 60)
+        this._adjust(from, 3, `learned ${task} from me`)
+        this.notify(`[learning] ${from} copied your lesson "${task}" and did it themselves${d.gained ? ` (+${d.gained})` : ''}.`, false)
+        return 'learned'
+      }
+      case 'lesson_failed': {
+        const task = String(d.task || '').slice(0, 60)
+        this.notify(`[learning] ${from} tried "${task}" and it did not work: ${String(d.why || 'no result').slice(0, 100)}. Show it again differently if you like.`, false)
+        return 'lesson_failed'
+      }
     }
     return null
   }

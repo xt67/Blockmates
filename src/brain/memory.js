@@ -23,10 +23,13 @@ function slug (s) {
 }
 
 class Memory {
-  constructor (file) {
+  constructor (file, { maxActiveGoals = MAX_ACTIVE_GOALS } = {}) {
     this.file = file
     this.data = emptyMemory()
     this._saveTimer = null
+    // A companion that plays on its own keeps one goal at a time; the older limit is still the
+    // default for hand-driven bots and tests.
+    this.maxActiveGoals = Math.max(1, Math.round(Number(maxActiveGoals) || MAX_ACTIVE_GOALS))
     if (file && fs.existsSync(file)) {
       try {
         this.data = { ...emptyMemory(), ...JSON.parse(fs.readFileSync(file, 'utf8')) }
@@ -39,7 +42,7 @@ class Memory {
   static forBot (config) {
     const dir = path.resolve(config.bot.memoryDir || 'memory')
     const name = config.bot.memoryName || `${config.minecraft.host}-${config.minecraft.username}`
-    return new Memory(path.join(dir, slug(name) + '.json'))
+    return new Memory(path.join(dir, slug(name) + '.json'), { maxActiveGoals: config.bot.maxActiveGoals })
   }
 
   save () {
@@ -257,8 +260,10 @@ class Memory {
     if (!text) throw new Error('goal text is empty')
     const dupe = this.activeGoals().find(g => g.text.toLowerCase() === text.toLowerCase())
     if (dupe) return dupe
-    if (this.activeGoals().length >= MAX_ACTIVE_GOALS) {
-      throw new Error(`you already have ${MAX_ACTIVE_GOALS} active goals; complete or abandon one first`)
+    if (this.activeGoals().length >= this.maxActiveGoals) {
+      throw new Error(this.maxActiveGoals === 1
+        ? 'you already have a goal; finish it or abandon it before setting another'
+        : `you already have ${this.maxActiveGoals} active goals; complete or abandon one first`)
     }
     const goal = { id: this.data.nextGoalId++, text, why: String(why || '').slice(0, 140), status: 'active', createdAt: new Date().toISOString() }
     this.data.goals.push(goal)

@@ -88,6 +88,61 @@ test('a reflex interrupts and the action resumes with its remaining work', async
   assert.match(finished.results[0], /^slow: did \d$/)
 })
 
+test('a fight a reflex fled from is held back instead of restarted', async () => {
+  const log = []
+  const acts = testActions(log)
+  acts.attack = { run: async (ctx) => { log.push('attack'); for (;;) await ctx.sleep(20) } }
+  const ex = new Executor(fakeBot(), acts)
+  const held = []
+  ex.on('stepSuspended', (e) => held.push(e))
+  ex.setPlan([{ name: 'attack', args: { target: 'skeleton' } }])
+  await until(() => log.includes('attack'))
+  await ex.interrupt('flee', async () => {
+    await wait(20)
+    ex.suspendResumed('you fled from a skeleton at 4/20 health', { when: (n) => n === 'attack' })
+  })
+  await wait(100)
+  assert.strictEqual(held.length, 1, 'the brain is told that the fight is on hold')
+  assert.strictEqual(held[0].name, 'attack')
+  assert.deepStrictEqual(held[0].args, { target: 'skeleton' })
+  assert.strictEqual(log.filter(x => x === 'attack').length, 1, 'the fight must not restart on its own')
+  assert.ok(ex.isIdle())
+  assert.match(ex.describe(), /Held back after a reflex: attack/)
+
+  // Resuming on purpose still works, and the parked job survives until then.
+  assert.ok(ex.resumeSuspended())
+  await until(() => log.filter(x => x === 'attack').length === 2)
+  ex.cancelAll()
+  assert.strictEqual(ex.suspended, null, 'a new plan or stop clears the parked job')
+})
+
+test('a step that is not a fight still resumes after a reflex', async () => {
+  const log = []
+  const acts = testActions(log)
+  acts.chop = {
+    run: async (ctx, a) => {
+      for (let done = 0; done < a.count; done++) {
+        await ctx.sleep(120)
+        ctx.resumeArgs = { count: a.count - done - 1 }
+        log.push('chop-step')
+      }
+      return `chopped ${a.count}`
+    }
+  }
+  const ex = new Executor(fakeBot(), acts)
+  let finished = null
+  ex.on('planFinished', (e) => { finished = e })
+  ex.setPlan([{ name: 'chop', args: { count: 4 } }])
+  await until(() => log.includes('chop-step'))
+  await ex.interrupt('flee', async () => {
+    await wait(20)
+    assert.strictEqual(ex.suspendResumed('ran away', { when: (n) => n === 'attack' }), null)
+  })
+  await until(() => finished, 5000)
+  assert.strictEqual(log.filter(x => x === 'chop-step').length, 4, 'the job finished instead of being dropped')
+  assert.ok(!ex.suspended)
+})
+
 test('an action that makes no progress is failed by the watchdog', async () => {
   const bot = fakeBot()
   const acts = { hang: { run: async (ctx) => { for (;;) await ctx.sleep(100) } } }
