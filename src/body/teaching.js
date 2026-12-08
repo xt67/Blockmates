@@ -60,7 +60,7 @@ const teachingActions = {
       if (!student) throw new Error('I have no student to teach: name one with to')
       const job = jobFor(task)
       if (!job) throw new Error(`I don't know how to demonstrate "${task}"; I can show: ${Object.keys(JOBS).filter(k => !k.startsWith('get ')).join(', ')}`)
-      if (!ctx.team?.send) throw new Error('the team channel is not available, so I cannot share the steps')
+      if (!ctx.team?.sendLesson) throw new Error('the team channel is not available, so I cannot share the steps')
       const book = LessonBook.forMemory(ctx.memory)
       const before = countFamily(bot, job.item)
       const done = []
@@ -73,7 +73,7 @@ const teachingActions = {
       }
       const gained = countFamily(bot, job.item) - before
       if (gained < job.expect) throw new Error(`the demonstration didn't produce a ${job.item} (${done.join('; ')}), so there is nothing to teach`)
-      ctx.team.send({
+      ctx.team.sendLesson({
         kind: 'teach',
         to: student,
         say: `${student}, watch how I ${normaliseTask(task)}`,
@@ -97,12 +97,12 @@ const teachingActions = {
     run: async (ctx, { task, teacher }) => {
       const who = String(teacher || ctx.config?.bot?.learning?.teachers?.[0] || '').trim()
       if (!who) throw new Error('I have no teacher: name one')
-      if (!ctx.team?.send) throw new Error('the team channel is not available, so I cannot ask')
+      if (!ctx.team?.sendLesson) throw new Error('the team channel is not available, so I cannot ask')
       const wanted = normaliseTask(task) || 'gather a log'
       // Ask for the job the teacher can actually show; a vague wish becomes the first lesson.
       const job = jobFor(wanted)
       const lessonTask = job ? wanted : 'gather a log'
-      ctx.team.send({
+      ctx.team.sendLesson({
         kind: 'request',
         to: who,
         say: `${who}, can you show me how to ${lessonTask}?`,
@@ -124,8 +124,8 @@ const teachingActions = {
       if (!lesson) throw new Error('I have no lesson to practise; ask a teacher with ask_teacher first')
       const alreadyLearned = book.isLearned(lesson.task)
       const reportFailure = (why) => {
-        if (alreadyLearned || !lesson.from || !ctx.team?.send) return
-        ctx.team.send({
+        if (alreadyLearned || !lesson.from || !ctx.team?.sendLesson) return
+        ctx.team.sendLesson({
           kind: 'lesson_failed',
           to: lesson.from,
           say: `${lesson.from}, my try at ${lesson.task} did not work.`,
@@ -156,7 +156,7 @@ const teachingActions = {
       }
       if (!alreadyLearned) {
         book.markLearned(lesson.task, { gained })
-        ctx.team.send({
+        ctx.team.sendLesson({
           kind: 'learned',
           to: lesson.from,
           say: `${lesson.from}, I did it: ${lesson.task}`,

@@ -85,3 +85,5 @@ We chose mc-ai-companion because a player can give a bot orders while both are i
 
 - Continued the autonomy, request priority, combat recovery and teaching changes from the local working copy. Sam is created through the dashboard with Alex as his teacher. Lessons persist in the bot memory and are confirmed by inventory gains.
 - The unit suite covers queue interruption, teaching, practice, and reloading learned lessons. The live two-bot teach, practice and restart sequence still needs verification in a running world.
+
+- Live retest on the Minecraft Java 1.21.6 LAN world in Peaceful. Alex gathered a log and the corrected team message reached Sam. Sam initially reported collection without receiving a log, so the journal kept the lesson pending. On retry Sam verified 38 to 39 logs and saved Alex's lesson. After a process restart, Sam used the saved lesson and verified 39 to 40 logs without a new demonstration. The test used the staging dashboard on port 3013 with a separate memory directory and operator practice commands. Autonomous practice was outside this verification. All 128 unit tests passed.

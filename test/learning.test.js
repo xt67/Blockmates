@@ -20,13 +20,15 @@ const addItem = (bot, name, count = 1) => {
   else bot._items.push({ name, count, type: 1 })
 }
 
-function lessonCtx (bot, memory, { sent = [], adds = true } = {}) {
+function lessonCtx (bot, memory, { sent = [], adds = true, botName = 'Sam' } = {}) {
+  const team = new Team({ memory, botName })
+  team.send = (env) => sent.push(env)
   return {
     bot,
     memory,
     skills: { gate () {} },
     config: { bot: { learning: { enabled: true, teachers: ['Alex'], students: [] } } },
-    team: { send: (env) => sent.push(env) },
+    team,
     executor: {
       actions: {
         collect_block: {
@@ -108,13 +110,15 @@ test('a teacher demonstrates the job itself before sending the steps', async () 
   const memory = new Memory(null)
   const bot = fakeBot()
   const sent = []
-  const ctx = lessonCtx(bot, memory, { sent })
+  const ctx = lessonCtx(bot, memory, { sent, botName: 'Alex' })
   const result = await teachingActions.teach.run(ctx, { task: 'gather a log', to: 'Sam' })
   assert.match(result, /showed Sam how to gather a log/)
   assert.strictEqual(bot._items.find(i => i.name === 'oak_log').count, 1)
   const msg = sent.find(e => e.kind === 'teach')
   assert.ok(msg, 'the steps go over the team channel')
   assert.strictEqual(msg.to, 'Sam')
+  const learner = new Team({ memory: new Memory(null), botName: 'Sam' })
+  assert.strictEqual(learner.receive(msg), 'teach')
   assert.strictEqual(msg.data.task, 'gather a log')
   assert.strictEqual(msg.data.item, 'log')
   assert.deepStrictEqual(msg.data.steps, [{ name: 'collect_block', args: { block: 'log', count: 1 } }])

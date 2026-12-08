@@ -139,6 +139,10 @@ class Team {
     return env
   }
 
+  sendLesson ({ to, kind, data, say }) {
+    return this._out(to, kind, data, say)
+  }
+
   // ------------------------------------------------------------------ goals
 
   myGoals () {
