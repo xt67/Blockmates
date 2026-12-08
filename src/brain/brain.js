@@ -8,7 +8,7 @@ const { parseResponse } = require('./parse')
 const { buildSystemPrompt, buildTurn } = require('./prompt')
 const perception = require('../body/perception')
 const { assessNeeds, describeNeeds } = require('./drives')
-const { chooseActivity } = require('./autopilot')
+const { chooseActivity, chooseGoal, exploreNearby, survivalGoalDone } = require('./autopilot')
 const log = require('../util/log')
 
 class Brain {
@@ -114,6 +114,8 @@ class Brain {
     if (!this.memory?.activeGoals?.().length) this._ensureGoal()
     if (this.executor.resumePausedForRequest()) {
       this.notify(`[resume] ${req.from}'s request is done. Your saved work${goal ? ` on goal #${goal.id} "${goal.text}"` : ''} is running again.`, false)
+    } else if (this.config.bot.eagerAutopilot && this.config.bot.autonomous) {
+      this.notify(`[resume] ${req.from}'s request is done. Continue your own work.`, false)
     } else if (goal) {
       this._selfWake(`[resume] ${req.from}'s request is done. Resume your saved goal #${goal.id} "${goal.text}" if it still makes sense; otherwise set a new one.`)
     } else {
@@ -213,9 +215,13 @@ class Brain {
   // setting one, choose the obvious next step from health, hunger, inventory and surroundings.
   _ensureGoal (results = null) {
     if (!this.config.bot.autonomous || !this.memory || this.playerRequest) return null
-    if (this.memory.activeGoals().length) return null
     try {
-      const { chooseGoal } = require('./autopilot')
+      const active = this.memory.activeGoals()
+      if (active.length) {
+        if (!this.config.bot.eagerAutopilot || active.length !== 1 || !survivalGoalDone(this.bot, this.memory, active[0].text)) return null
+        this.memory.finishGoal(active[0].id, 'done', 'Verified from current Survival state')
+        log.brain(`completed goal: ${active[0].text}`)
+      }
       const g = chooseGoal(this.bot, { memory: this.memory, skills: this.skills })
       if (!g) return null
       const goal = this.memory.addGoal(g.text, g.why)
@@ -243,20 +249,21 @@ class Brain {
 
   _startIdleLoop () {
     const iv = setInterval(() => {
-      const { autonomous, idleThinkSeconds } = this.config.bot
-      if (!autonomous || this.paused || this.thinking || !this.executor.isIdle() || this.executor.reflexActive) return
-      if (Date.now() - this.lastThinkAt < idleThinkSeconds * 1000) return
+      const { autonomous, idleThinkSeconds, eagerAutopilot: eager } = this.config.bot
+      if (this.stopped || !autonomous || this.paused || !this.executor.isIdle() || this.executor.reflexActive) return
+      if (this.thinking && (!eager || this.playerRequest)) return
+      if (!eager && Date.now() - this.lastThinkAt < idleThinkSeconds * 1000) return
       // The model keeps choosing to do nothing (or can't be reached): let the body do something normal.
       const llmDown = Date.now() - this.lastErrorNotice < 120000
       // An independent companion always has one goal. If the model has not set one and keeps
       // idling, pick the obvious next step from health, hunger, inventory and surroundings.
-      const eager = this.config.bot.eagerAutopilot
       if (eager || this.idleStreak >= 2) this._ensureGoal()
       this.autopilotPlan = false
       if (!this.playerRequest && this.config.bot.autopilot !== false && (eager || this.idleStreak >= 2 || llmDown)) {
-        const pick = eager && this._pickIdleLesson() || chooseActivity(this.bot, { memory: this.memory, skills: this.skills, team: this.team })
+        let pick = eager && this._pickIdleLesson() || chooseActivity(this.bot, { memory: this.memory, skills: this.skills, team: this.team, continuous: eager })
         const repeated = pick && this.actionFailures.has(`${pick.plan[0].name}:${JSON.stringify(pick.plan[0].args)}`)
-        if (pick && (!eager || !repeated)) {
+        if (eager && (!pick || repeated)) pick = exploreNearby(this.bot)
+        if (pick) {
           this.idleStreak = 0
           this.lastThinkAt = Date.now()
           log.brain(`autopilot: ${pick.why}`)
@@ -266,9 +273,10 @@ class Brain {
           return
         }
       }
+      if (this.thinking || Date.now() - this.lastThinkAt < idleThinkSeconds * 1000) return
       this.chained = 0
       this.notify('[idle] Nobody needs you right now and you are not doing anything. Decide what YOU want to do next: handle your Needs, work on a goal (or set a new one), explore, or hang out with a friend. Say something if it fits.', true)
-    }, Math.max(50, Math.min(5000, this.config.bot.idleThinkSeconds * 500)))
+    }, this.config.bot.eagerAutopilot ? 500 : Math.max(50, Math.min(5000, this.config.bot.idleThinkSeconds * 500)))
     iv.unref?.()
     this.bot.once('end', () => clearInterval(iv))
   }
@@ -358,6 +366,10 @@ class Brain {
       return
     }
 
+    if (this.paused || this.stopped || (this.autopilotPlan && !this.playerRequest)) {
+      this.thinking = false
+      return
+    }
     const secs = ((Date.now() - started) / 1000).toFixed(1)
     const reply = parseResponse(raw)
     if (reply.parseError) log.warn(`model did not return JSON; raw reply: ${String(raw).slice(0, 200)}`)
@@ -676,6 +688,7 @@ class Brain {
         return true
       }
       case 'stop':
+        if (this.config.bot.eagerAutopilot) this.paused = true
         this.executor.cancelAll('stopped by ' + who)
         tellBrain(`${who} (a server operator) forced you to stop everything.`)
         this.say('Stopping.')

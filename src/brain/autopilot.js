@@ -14,7 +14,14 @@ function countMatching (bot, re) {
   return bot.inventory.items().filter(i => re.test(i.name)).reduce((n, i) => n + i.count, 0)
 }
 
-function chooseActivity (bot, { memory, skills = null, team = null } = {}) {
+function exploreNearby (bot) {
+  const pos = bot.entity.position
+  const angle = Math.random() * Math.PI * 2
+  const dist = 10 + Math.random() * 8
+  return { plan: [{ name: 'go_to', args: { x: Math.round(pos.x + Math.cos(angle) * dist), z: Math.round(pos.z + Math.sin(angle) * dist), range: 3 } }], why: 'checking nearby terrain for a better route' }
+}
+
+function chooseActivity (bot, { memory, skills = null, team = null, continuous = false } = {}) {
   const t = bot.time?.timeOfDay ?? 6000
   const night = t >= 12500 && t < 23300
   const pos = bot.entity.position
@@ -76,7 +83,7 @@ function chooseActivity (bot, { memory, skills = null, team = null } = {}) {
   }
   // 3. Unfinished base and enough material to make progress.
   const unfinished = memory?.unfinishedProjects?.() || []
-  if (unfinished.length && countMatching(bot, BUILDING) >= 30) return { plan: [{ name: 'build_base', args: { name: unfinished[0].name } }], why: `continuing the unfinished base "${unfinished[0].name}"` }
+  if (unfinished.length && (!skills || skills.tier('building') >= 2) && countMatching(bot, BUILDING) >= 30) return { plan: [{ name: 'build_base', args: { name: unfinished[0].name } }], why: `continuing the unfinished base "${unfinished[0].name}"` }
   // 4. Food: tend the farm if it has had time to grow, otherwise hunt.
   const farm = memory?.getProject?.('farm')
   if (farm && !night && (!farm.lastRound || Date.now() - Date.parse(farm.lastRound) > 25 * 60000) && bot.inventory.items().some(i => i.name.endsWith('_hoe'))) {
@@ -104,6 +111,19 @@ function chooseActivity (bot, { memory, skills = null, team = null } = {}) {
     const tree = bot.findBlock({ matching: ids, maxDistance: 32 })
     if (tree) return { plan: [{ name: 'collect_block', args: { block: 'log', count: 6 } }], why: 'stocking up on wood' }
   }
+  if (continuous && !home) {
+    if (!outside) {
+      return { plan: [{ name: 'go_to_surface', args: {} }], why: 'looking for open ground for shelter' }
+    }
+    if (countMatching(bot, BUILDING) >= 50) {
+      return { plan: [{ name: 'build', args: { structure: 'hut', size: 2 } }], why: 'building a starter shelter' }
+    }
+    const stack = bot.inventory.items().find(i => /^(?!stripped_).*_log$/.test(i.name) && i.count >= 5)
+    const planks = stack?.name.replace(/_log$/, '_planks')
+    if (planks && bot.registry.itemsByName?.[planks]) {
+      return { plan: [{ name: 'craft', args: { item: planks, count: 16 } }], why: 'making planks for a starter shelter' }
+    }
+  }
   // 6. Morning: go and see what's out there.
   const exp = skills?.params?.('exploration')
   if (exp && home && t < 6000 && outside && bot.health >= 16 && foodSupply(bot) >= 10 &&
@@ -111,7 +131,7 @@ function chooseActivity (bot, { memory, skills = null, team = null } = {}) {
     return { plan: [{ name: 'explore', args: {} }], why: 'exploring while the day is young' }
   }
   // 7. Company: wander over to the nearest player.
-  const friend = bot.nearestEntity(e => e.type === 'player' && e !== bot.entity && e.position.distanceTo(pos) > 6 && e.position.distanceTo(pos) < 48)
+  const friend = !continuous && bot.nearestEntity(e => e.type === 'player' && e !== bot.entity && e.position.distanceTo(pos) > 6 && e.position.distanceTo(pos) < 48)
   if (friend) return { plan: [{ name: 'go_to_player', args: { player: friend.username, distance: 4 } }], why: `hanging out near ${friend.username}` }
   // 8. Have a little look around.
   if (outside && !night) {
@@ -139,4 +159,16 @@ function chooseGoal (bot, { memory, skills = null } = {}) {
   return { text: 'Improve your gear and explore the area', why: 'the basics are covered for now' }
 }
 
-module.exports = { chooseActivity, chooseGoal }
+function survivalGoalDone (bot, memory, text) {
+  switch (text) {
+    case 'Recover and get somewhere safe': return bot.health >= 16 && T.cover(bot).kind === 'indoors'
+    case 'Secure a food supply': return foodSupply(bot) >= 20 && bot.food > 12
+    case 'Gather wood for tools and building': return countMatching(bot, /_log$/) >= 8
+    case 'Craft basic tools': return bestTier(bot, '_pickaxe') > 0 && bestTier(bot, '_sword') > 0
+    case 'Find or build a safe place to live': return !!memory.getPlace('home')
+    case 'Sort out the inventory and store the loot': return bot.inventory.emptySlotCount() > 4
+    default: return false
+  }
+}
+
+module.exports = { chooseActivity, chooseGoal, exploreNearby, survivalGoalDone }

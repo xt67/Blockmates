@@ -366,9 +366,15 @@ test('eager autopilot starts an idle activity without waiting for Ollama', async
   const cfg = { ...config, bot: { ...config.bot, autonomous: true, idleThinkSeconds: 0.2, eagerAutopilot: true } }
   const brain = new Brain({ bot, llm, executor, actions, config: cfg, memory: new Memory(null) })
   try {
-    await until(() => ran.length > 0)
+    await until(() => ran.length >= 2)
     assert.ok(Number.isFinite(ran[0].x))
     assert.strictEqual(llm.calls.length, 0)
+    brain.onPlayerChat('Operator', '!stop', { fromConsole: true })
+    const stoppedAt = ran.length
+    await wait(650)
+    assert.strictEqual(ran.length, stoppedAt)
+    brain.onPlayerChat('Operator', '!resume', { fromConsole: true })
+    await until(() => ran.length > stoppedAt)
   } finally {
     brain.stop()
     bot.emit('end')

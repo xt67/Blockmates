@@ -1220,7 +1220,9 @@ actions.go_to_surface = {
     if (before.kind === 'outdoors' || before.kind === 'under trees') return 'already on the surface'
     const target = T.findSurface(bot, 16)
     if (!target) throw new Error("can't find open sky within 16 blocks; try walking along the cave or digging up with a pickaxe")
-    await goto(ctx, new goals.GoalNear(target.x, target.y, target.z, 1), 240000)
+    await goto(ctx, new goals.GoalNear(target.x, target.y, target.z, 0), 240000)
+    const after = T.cover(bot).kind
+    if (after !== 'outdoors' && after !== 'under trees') throw new Error('the route still ends under cover; try a different route')
     return `reached the surface at ${fmtPos(bot.entity.position)}`
   }
 }
